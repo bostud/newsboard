@@ -1,0 +1,83 @@
+// RSS-рушій: розбирає RSS 2.0 / Atom / RDF і нормалізує в єдиний формат поста.
+import { XMLParser } from 'fast-xml-parser';
+import { createHash } from 'node:crypto';
+import type { Post, Provider } from './types';
+import { guessLang, stripHtml } from './text';
+import { extractLocations } from './locations';
+
+const parser = new XMLParser({
+  ignoreAttributes: false,
+  attributeNamePrefix: '@',
+  textNodeName: '#text',
+  removeNSPrefix: true,
+  trimValues: true,
+});
+
+type Node = any; // структура XML довільна
+const asArray = (v: Node): Node[] => (v == null ? [] : Array.isArray(v) ? v : [v]);
+
+function text(v: Node): string {
+  if (v == null) return '';
+  if (typeof v === 'string' || typeof v === 'number') return String(v);
+  if (typeof v === 'object' && '#text' in v) return String(v['#text']);
+  return '';
+}
+
+function atomLink(link: Node): string {
+  const links = asArray(link);
+  const alt = links.find(l => typeof l === 'object' && (!l['@rel'] || l['@rel'] === 'alternate'));
+  if (alt) return alt['@href'];
+  const first = links[0];
+  return typeof first === 'string' ? first : first?.['@href'] ?? '';
+}
+
+function toIso(d: string): string | null {
+  const t = Date.parse(d);
+  return Number.isNaN(t) ? null : new Date(t).toISOString();
+}
+
+export function postId(providerId: string, externalId: string): string {
+  return createHash('sha1').update(`${providerId}|${externalId}`).digest('hex').slice(0, 16);
+}
+
+export interface ParseOptions { now?: Date; summaryMaxChars?: number }
+
+export function parseFeed(xml: string, provider: Pick<Provider, 'id' | 'lang'>, { now = new Date(), summaryMaxChars = 600 }: ParseOptions = {}): Post[] {
+  const doc = parser.parse(xml);
+  const isAtom = !!doc.feed;
+  const items: Node[] = doc.rss ? asArray(doc.rss.channel?.item) : isAtom ? asArray(doc.feed.entry) : doc.RDF ? asArray(doc.RDF.item) : [];
+  const fetchedAt = now.toISOString();
+
+  return items
+    .map((it): Post => {
+      const title = stripHtml(text(it.title));
+      const summary = stripHtml(text(it.description ?? it.summary ?? it.content ?? it.encoded ?? '')).slice(0, summaryMaxChars);
+      const url = isAtom ? atomLink(it.link) : text(it.link) || text(it.guid);
+      const externalId = text(it.guid ?? it.id) || url || title;
+      return {
+        id: postId(provider.id, externalId),
+        providerId: provider.id,
+        title,
+        summary,
+        url,
+        publishedAt: toIso(text(it.pubDate ?? it.published ?? it.updated ?? it.date)) ?? fetchedAt,
+        ingestedAt: fetchedAt,
+        lang: guessLang(`${title} ${summary}`, provider.lang),
+        categories: asArray(it.category).map(c => text(c) || c?.['@term']).filter(Boolean),
+        locations: extractLocations(`${title} ${summary}`),
+      };
+    })
+    .filter(p => p.title || p.summary);
+}
+
+export interface FetchOptions { timeoutMs?: number; userAgent?: string; summaryMaxChars?: number; fetchImpl?: typeof fetch }
+
+export async function fetchFeed(provider: Provider, opts: FetchOptions = {}): Promise<Post[]> {
+  const { timeoutMs = 15_000, userAgent = 'news-portal/0.1 (+rss reader)', summaryMaxChars, fetchImpl = fetch } = opts;
+  const res = await fetchImpl(provider.url, {
+    headers: { 'user-agent': userAgent, accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml, */*' },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) throw new Error(`${provider.id}: HTTP ${res.status}`);
+  return parseFeed(await res.text(), provider, { summaryMaxChars });
+}

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom"><title>Test Atom</title>
+<entry><id>tag:example.com,2026:1</id><title>Drone attack damages energy facility in Kyiv, 3 injured</title><link rel="alternate" href="https://example.com/a/1"/><updated>2026-12-11T08:20:00Z</updated><summary>Drones hit an energy facility in Kyiv overnight; three people were injured.</summary></entry>
+</feed>

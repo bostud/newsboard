@@ -221,3 +221,14 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Node.js / Next.js (news portal)
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+coverage/
+.env
+!.env.example
+# правило Python «lib/» вище не має чіпати код веб-клієнта
+!apps/web/lib/
