@@ -1,0 +1,14 @@
+{
+  "name": "news-portal",
+  "private": true,
+  "description": "PWA-портал новинних дашбордів: MVP з RSS-провайдерами, лайв-стрімом і спорідненістю новин",
+  "workspaces": ["packages/*", "apps/*"],
+  "engines": { "node": ">=20.12" },
+  "scripts": {
+    "dev:api": "npm run dev -w @news/api",
+    "dev:web": "npm run dev -w @news/web",
+    "test": "npm test -w @news/core && npm test -w @news/api",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "build": "npm run build -w @news/web"
+  }
+}

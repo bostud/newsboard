@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><title>Тест UA</title>
+<item><title>У Києві через атаку дронів пошкоджено енергетичний об'єкт, 3 людини поранені</title><link>https://example.ua/news/1</link><guid>ua-1</guid><pubDate>Thu, 11 Dec 2026 10:00:00 +0200</pubDate><description><![CDATA[<p>Вночі у <b>Києві</b> дрони атакували енергетичний об'єкт. Поранено 3 людини.</p>]]></description><category>Новини</category></item>
+<item><title>Уряд ухвалив бюджетну програму для фермерів Полтавщини</title><link>https://example.ua/news/2</link><guid>ua-2</guid><pubDate>Thu, 11 Dec 2026 09:00:00 +0200</pubDate><description>Програма підтримки фермерів у Полтаві на 2027 рік.</description></item>
+</channel></rss>
