@@ -1,5 +1,5 @@
 import { extractLocations, type Post } from '@news/core';
-import type { FeedService } from './feed';
+import type { Ingestor } from './ingest';
 
 type Sample = [string, string, string, string];
 
@@ -22,7 +22,7 @@ const SAMPLES: Sample[] = [
   ['suspilne', 'Харків: у місті відновили рух тролейбусів', 'Рух відновили на трьох маршрутах.', 'uk'],
 ];
 
-export async function seedDemo(feed: FeedService, { liveEveryMs = 60_000, providerIds = null as string[] | null } = {}) {
+export async function seedDemo(feed: Pick<Ingestor, 'ingest'>, { liveEveryMs = 60_000, providerIds = null as string[] | null } = {}) {
   const now = Date.now();
   // лише увімкнені провайдери (змінна PROVIDERS)
   const samples = providerIds ? SAMPLES.filter(s => providerIds.includes(s[0])) : SAMPLES;
@@ -39,6 +39,5 @@ export async function seedDemo(feed: FeedService, { liveEveryMs = 60_000, provid
     const s = samples[n++ % samples.length];
     void feed.ingest([make([s[0], `${s[1]} (оновлено)`, s[2], s[3]], 1000 + n, Date.now())]);
   }, liveEveryMs);
-  timer.unref();
   return () => clearInterval(timer);
 }

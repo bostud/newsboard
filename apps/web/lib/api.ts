@@ -1,5 +1,5 @@
 // Клієнт API. Імпортуємо з @news/core лише типи, щоб у браузер не потрапив серверний код.
-import type { Dashboard, Post, Provider, ProviderStatusLike, RelatedPost } from './types';
+import type { Dashboard, Post, PostGraph, Provider, ProviderStatusLike, RelatedPost } from './types';
 import { clientConfig } from './config';
 
 export const API_URL = clientConfig.apiUrl;
@@ -25,7 +25,7 @@ export interface Meta {
   reactions: Record<string, string>;
   places: { id: string; name: string; lat: number; lon: number }[];
   relatedWindowHours: number;
-  limits: { dashboardNameMax: number; dashboardMaxProviders: number; postsMaxLimit: number };
+  limits: { dashboardNameMax: number; dashboardMaxProviders: number; postsMaxLimit: number; postsMultiRangeMinutes: number };
 }
 export interface DashboardLists { presets: Dashboard[]; mine: Dashboard[]; community: Dashboard[] }
 export interface DashboardInput { name: string; providers: string[]; isPublic: boolean; forkedFrom?: string | null }
@@ -33,8 +33,18 @@ export interface DashboardInput { name: string; providers: string[]; isPublic: b
 export const api = {
   providers: () => call<ApiProvider[]>('/api/providers'),
   meta: () => call<Meta>('/api/meta'),
-  posts: (providers: string[], limit = clientConfig.postsLimit) => call<Post[]>(`/api/posts?providers=${encodeURIComponent(providers.join(','))}&limit=${limit}`),
+  /** since — лише пости від цього часу (довше за limits.postsMultiRangeMinutes — лише для одного джерела); q — пошук */
+  posts: (providers: string[], { limit = clientConfig.postsLimit, since, q }: { limit?: number; since?: string; q?: string } = {}) => {
+    const qs = new URLSearchParams({ providers: providers.join(','), limit: String(limit) });
+    if (since) qs.set('since', since);
+    if (q) qs.set('q', q);
+    return call<Post[]>(`/api/posts?${qs}`);
+  },
   related: (id: string) => call<{ post: Post; related: RelatedPost[] }>(`/api/posts/${id}/related`),
+  graph: (providers: string[], limit = clientConfig.graph.postsLimit) =>
+    call<PostGraph>(`/api/graph?providers=${encodeURIComponent(providers.join(','))}&limit=${limit}`),
+  postGraph: (id: string, minScore?: number) =>
+    call<PostGraph & { center: string }>(`/api/posts/${encodeURIComponent(id)}/graph${minScore === undefined ? '' : `?min=${minScore}`}`),
   dashboards: () => call<DashboardLists>('/api/dashboards'),
   dashboard: (id: string) => call<Dashboard>(`/api/dashboards/${encodeURIComponent(id)}`),
   createDashboard: (d: DashboardInput) => call<Dashboard>('/api/dashboards', { method: 'POST', body: JSON.stringify(d) }),

@@ -5,8 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/main.ts",
+    "dev:worker": "tsx watch src/worker.ts",
     "start": "tsx src/main.ts",
-    "demo": "DEMO=true tsx src/main.ts",
+    "worker": "tsx src/worker.ts",
+    "demo": "DEMO=true tsx src/worker.ts",
     "migrate": "tsx src/migrate.ts",
     "test": "vitest run",
     "typecheck": "tsc -p ."

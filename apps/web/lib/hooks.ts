@@ -1,0 +1,25 @@
+'use client';
+import { useEffect, useState } from 'react';
+
+/** Поточний час, що оновлюється кожні everyMs мілісекунд. */
+export function useNow(everyMs: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), everyMs);
+    return () => clearInterval(t);
+  }, [everyMs]);
+  return now;
+}
+
+/** Стан, що запам’ятовується в localStorage між візитами. */
+export function usePref<T extends string | number>(key: string, initial: T, allowed?: readonly T[]): [T, (v: T) => void] {
+  const [value, setValue] = useState<T>(initial);
+  useEffect(() => {
+    const raw = localStorage.getItem(key);
+    if (raw === null) return;
+    const parsed = (typeof initial === 'number' ? Number(raw) : raw) as T;
+    if (!allowed || allowed.includes(parsed)) setValue(parsed);
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return [value, (v: T) => { setValue(v); localStorage.setItem(key, String(v)); }];
+}

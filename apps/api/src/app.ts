@@ -1,10 +1,9 @@
 // HTTP API на Fastify: провайдери, пости, спорідненість, лайв-стрім (SSE) і дашборди.
 import Fastify, { type FastifyRequest } from 'fastify';
 import cors from '@fastify/cors';
-import { REACTIONS, places, presetDashboards, providerIcon, providers as allProviders, type Dashboard, type Provider } from '@news/core';
+import { REACTIONS, places, presetDashboards, providerIcon, providers as allProviders, type Dashboard, type PostGraph, type Provider } from '@news/core';
 import type { Repo } from './repo';
 import type { FeedService } from './feed';
-import type { ProviderStatus } from './ingest';
 
 
 const ownerToken = (req: FastifyRequest): string | null => {
@@ -20,9 +19,13 @@ export interface AppOptions {
   logLevel: string | false;
   postsDefaultLimit: number;
   postsMaxLimit: number;
+  /** Найдовший період (хв) для since, якщо обрано не одне джерело: довші — лише для одного */
+  postsMultiRangeMinutes: number;
   ssePingSeconds: number;
   sseRetrySeconds: number;
   dashboards: { nameMax: number; maxProviders: number };
+  /** Граф зв’язків: ліміт постів для /api/graph, глибина і ліміт вузлів для графа навколо поста */
+  graph: { maxPosts: number; depth: number; maxNodes: number };
 }
 
 export const defaultAppOptions: AppOptions = {
@@ -31,13 +34,15 @@ export const defaultAppOptions: AppOptions = {
   logLevel: false,
   postsDefaultLimit: 200,
   postsMaxLimit: 1000,
+  postsMultiRangeMinutes: 30,
   ssePingSeconds: 25,
   sseRetrySeconds: 5,
   dashboards: { nameMax: 80, maxProviders: 50 },
+  graph: { maxPosts: 400, depth: 2, maxNodes: 150 },
 };
 
-export function buildApp(deps: { repo: Repo; feed: FeedService; status?: Record<string, ProviderStatus>; options?: Partial<AppOptions> }) {
-  const { repo, feed, status = {} } = deps;
+export function buildApp(deps: { repo: Repo; feed: FeedService; options?: Partial<AppOptions> }) {
+  const { repo, feed } = deps;
   const o: AppOptions = { ...defaultAppOptions, ...deps.options };
   const providers = o.providers;
   const known = new Set(providers.map(p => p.id));
@@ -71,27 +76,60 @@ export function buildApp(deps: { repo: Repo; feed: FeedService; status?: Record<
 
   app.get('/api/health', async () => ({ ok: true }));
 
-  app.get('/api/providers', async () =>
-    providers.map(p => ({ ...p, icon: providerIcon(p), status: status[p.id] ?? null })));
+  // стан збору пише воркер
+  app.get('/api/providers', async () => {
+    const status = await repo.providerStatus();
+    return providers.map(p => ({ ...p, icon: providerIcon(p), status: status[p.id] ?? null }));
+  });
 
   app.get('/api/meta', async () => ({
     reactions: REACTIONS,
     places: places.map(({ keys, exact, ...p }) => p),
-    relatedWindowHours: feed.index.windowHours,
-    limits: { dashboardNameMax: o.dashboards.nameMax, dashboardMaxProviders: o.dashboards.maxProviders, postsMaxLimit: o.postsMaxLimit },
+    relatedWindowHours: feed.windowHours,
+    limits: { dashboardNameMax: o.dashboards.nameMax, dashboardMaxProviders: o.dashboards.maxProviders, postsMaxLimit: o.postsMaxLimit, postsMultiRangeMinutes: o.postsMultiRangeMinutes },
   }));
 
-  app.get<{ Querystring: { providers?: string; limit?: string; before?: string } }>('/api/posts', async req => {
+  // since — лише пости від цього часу; q — пошук у заголовку або тексті.
+  // Період, довший за postsMultiRangeMinutes, — лише для одного джерела: інакше вибірка росте з кількістю джерел.
+  app.get<{ Querystring: { providers?: string; limit?: string; before?: string; since?: string; q?: string } }>('/api/posts', async (req, reply) => {
     const limit = Math.min(Math.max(Number(req.query.limit) || o.postsDefaultLimit, 1), o.postsMaxLimit);
     const before = req.query.before && !Number.isNaN(Date.parse(req.query.before)) ? req.query.before : null;
-    return repo.listPosts({ providerIds: providerFilter(req.query.providers), limit, before });
+    const providerIds = providerFilter(req.query.providers);
+    const sinceMs = req.query.since ? Date.parse(req.query.since) : NaN;
+    const since = Number.isNaN(sinceMs) ? null : new Date(sinceMs).toISOString();
+    // хвилина запасу на розбіжність годинників клієнта і сервера
+    if (since && providerIds?.length !== 1 && sinceMs < Date.now() - (o.postsMultiRangeMinutes + 1) * 60_000) {
+      return reply.code(400).send({ error: `since older than ${o.postsMultiRangeMinutes} min requires exactly one provider` });
+    }
+    const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 200) : '';
+    return repo.listPosts({ providerIds, limit, before, since, q: q || null });
   });
 
   app.get<{ Params: { id: string }; Querystring: { providers?: string } }>('/api/posts/:id/related', async (req, reply) => {
     const post = await repo.getPost(req.params.id);
     if (!post) return reply.code(404).send({ error: 'post not found' });
-    const filter = providerFilter(req.query.providers);
-    return { post, related: feed.index.related(post.id, { providerIds: filter ? new Set(filter) : null }) };
+    return { post, related: await feed.related(post, { providerIds: providerFilter(req.query.providers) }) };
+  });
+
+  // Граф зв’язків дашборда: найновіші пости обраних провайдерів і споріднення між ними.
+  app.get<{ Querystring: { providers?: string; limit?: string } }>('/api/graph', async (req): Promise<PostGraph> => {
+    const limit = Math.min(Math.max(Number(req.query.limit) || o.graph.maxPosts, 1), o.graph.maxPosts);
+    const posts = await repo.listPosts({ providerIds: providerFilter(req.query.providers), limit, before: null });
+    return { posts, links: await feed.links(posts) };
+  });
+
+  // Граф навколо поста: споріднені, їхні споріднені… (для вкладки «Знайти зв’язки»).
+  // Типово враховує й пости того самого джерела (оновлення історії); same=0 — лише інші джерела; min — поріг схожості.
+  app.get<{ Params: { id: string }; Querystring: { providers?: string; depth?: string; same?: string; min?: string } }>('/api/posts/:id/graph', async (req, reply) => {
+    const post = await repo.getPost(req.params.id);
+    if (!post) return reply.code(404).send({ error: 'post not found' });
+    const depth = Math.min(Math.max(Number(req.query.depth) || o.graph.depth, 1), o.graph.depth);
+    const sameProvider = req.query.same !== '0';
+    // min — мінімальна схожість для зв’язків графа (0–1); типово — поріг спорідненості RELATED_MIN_SCORE
+    const min = Number(req.query.min);
+    const minScore = req.query.min !== undefined && Number.isFinite(min) ? Math.min(Math.max(min, 0), 1) : undefined;
+    const g = await feed.neighborhood(post, { depth, maxNodes: o.graph.maxNodes, providerIds: providerFilter(req.query.providers), sameProvider, minScore });
+    return { center: post.id, ...g };
   });
 
   // Лайв-стрім: Server-Sent Events з новими постами обраних провайдерів.

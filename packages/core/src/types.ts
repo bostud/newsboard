@@ -33,6 +33,31 @@ export interface RelatedPost {
   reaction: ReactionType;
 }
 
+/** Зв’язок двох споріднених постів різних джерел; source — раніший пост. */
+export interface PostLink {
+  source: string;
+  target: string;
+  score: number;
+  reaction: ReactionType;
+}
+
+/**
+ * Зв’язок, як його зберігає воркер: пара споріднених постів (і того самого джерела), source — раніший.
+ * Тип реакції не зберігається: його визначають під час читання з текстів обох постів і схожості.
+ */
+export interface ScoredLink {
+  source: string;
+  target: string;
+  score: number;
+  sameProvider: boolean;
+}
+
+/** Граф зв’язків: пости (найновіші першими) і споріднення між ними. */
+export interface PostGraph {
+  posts: Post[];
+  links: PostLink[];
+}
+
 export interface Place {
   id: string;
   name: string;

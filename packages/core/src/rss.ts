@@ -11,6 +11,15 @@ const parser = new XMLParser({
   textNodeName: '#text',
   removeNSPrefix: true,
   trimValues: true,
+  // Типовий ліміт у 1000 розкриттів рахує й звичайні &lt;/&gt; з HTML в описах:
+  // стрічка Guardian World має їх понад 1000 і падала. Піднімаємо лише цей лічильник,
+  // а захист від «entity bomb» (DOCTYPE-сутності: розмір, глибина, довжина) лишаємо.
+  processEntities: {
+    maxTotalExpansions: 100_000,
+    maxExpansionDepth: 10,
+    maxEntitySize: 10_000,
+    maxExpandedLength: 100_000,
+  },
 });
 
 type Node = any; // структура XML довільна
@@ -72,12 +81,52 @@ export function parseFeed(xml: string, provider: Pick<Provider, 'id' | 'lang'>, 
 
 export interface FetchOptions { timeoutMs?: number; userAgent?: string; summaryMaxChars?: number; fetchImpl?: typeof fetch }
 
-export async function fetchFeed(provider: Provider, opts: FetchOptions = {}): Promise<Post[]> {
+/** Що запам’ятати про стрічку між опитуваннями, щоб не завантажувати й не розбирати її знову без змін */
+export interface FeedCache { etag?: string | null; lastModified?: string | null; bodyHash?: string | null }
+export interface FeedResult {
+  posts: Post[];
+  /** Стрічка не змінилася: 304 від сервера або те саме тіло, що й минулого разу */
+  notModified: boolean;
+  cache: FeedCache;
+}
+
+/** Помилка HTTP; retryAfterMs — якщо сервер попросив почекати (429/503 з Retry-After) */
+export class FeedHttpError extends Error {
+  constructor(readonly status: number, readonly retryAfterMs: number | null, providerId: string) {
+    super(`${providerId}: HTTP ${status}`);
+  }
+}
+
+function retryAfter(v: string | null, now = Date.now()): number | null {
+  if (!v) return null;
+  const s = Number(v);
+  if (Number.isFinite(s)) return Math.max(0, s * 1000);
+  const t = Date.parse(v);
+  return Number.isNaN(t) ? null : Math.max(0, t - now);
+}
+
+/**
+ * Умовне завантаження: надсилає збережені ETag / Last-Modified; на 304 нічого не завантажує.
+ * Якщо сервер їх не підтримує, а тіло не змінилося, — не розбирає його вдруге.
+ */
+export async function fetchFeedConditional(provider: Provider, cache: FeedCache = {}, opts: FetchOptions = {}): Promise<FeedResult> {
   const { timeoutMs = 15_000, userAgent = 'news-portal/0.1 (+rss reader)', summaryMaxChars, fetchImpl = fetch } = opts;
-  const res = await fetchImpl(provider.url, {
-    headers: { 'user-agent': userAgent, accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml, */*' },
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!res.ok) throw new Error(`${provider.id}: HTTP ${res.status}`);
-  return parseFeed(await res.text(), provider, { summaryMaxChars });
+  const headers: Record<string, string> = { 'user-agent': userAgent, accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml, */*' };
+  if (cache.etag) headers['if-none-match'] = cache.etag;
+  if (cache.lastModified) headers['if-modified-since'] = cache.lastModified;
+  const res = await fetchImpl(provider.url, { headers, signal: AbortSignal.timeout(timeoutMs) });
+  if (res.status === 304) return { posts: [], notModified: true, cache };
+  if (!res.ok) throw new FeedHttpError(res.status, retryAfter(res.headers.get('retry-after')), provider.id);
+  const body = await res.text();
+  const next: FeedCache = {
+    etag: res.headers.get('etag'),
+    lastModified: res.headers.get('last-modified'),
+    bodyHash: createHash('sha1').update(body).digest('hex'),
+  };
+  if (next.bodyHash === cache.bodyHash) return { posts: [], notModified: true, cache: next };
+  return { posts: parseFeed(body, provider, { summaryMaxChars }), notModified: false, cache: next };
+}
+
+export async function fetchFeed(provider: Provider, opts: FetchOptions = {}): Promise<Post[]> {
+  return (await fetchFeedConditional(provider, {}, opts)).posts;
 }
