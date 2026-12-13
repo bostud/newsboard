@@ -9,31 +9,69 @@ const mk = (id: string, providerId: string, title: string, minutes = 0, summary 
 });
 
 describe('RelatednessIndex', () => {
-  it('знаходить споріднені пости інших джерел', () => {
+  const pairs = (links: { source: string; target: string }[]) => links.map(l => `${l.source}-${l.target}`).sort();
+  const linkAll = (idx: RelatednessIndex, posts: Post[]) => posts.flatMap(p => idx.link(p));
+
+  it('link: кожна пара — один раз, коли надходить другий пост; раніший — source', () => {
     const idx = new RelatednessIndex();
-    idx.add(mk('a', 'p1', 'У Києві дрони атакували енергетичний об’єкт, поранено 3 людини'));
-    idx.add(mk('b', 'p2', 'Дрони атакували енергетичний об’єкт у Києві: поранено 3 людини', 10));
-    idx.add(mk('c', 'p3', 'Уряд ухвалив програму підтримки фермерів', 5));
-    idx.add(mk('d', 'p1', 'Дрони атакували енергетичний об’єкт у Києві', 2));
-    const rel = idx.related('a');
-    expect(rel.map(r => r.post.id)).toEqual(['b']);
-    expect(rel[0].delayMinutes).toBe(10);
+    const links = linkAll(idx, [
+      mk('a', 'p1', 'У Києві дрони атакували енергетичний об’єкт, поранено 3 людини'),
+      mk('b', 'p2', 'Дрони атакували енергетичний об’єкт у Києві: поранено 3 людини', 10),
+      mk('c', 'p3', 'Дрони атакували енергетичний об’єкт у Києві', -5),
+      mk('d', 'p1', 'Дрони атакували енергетичний об’єкт у Києві', 2),
+      mk('e', 'p2', 'Уряд ухвалив програму підтримки фермерів', 5),
+    ]);
+    // e ні з чим не схожий; пари одного джерела зберігаються з позначкою
+    expect(pairs(links)).toEqual(['a-b', 'a-d', 'c-a', 'c-b', 'c-d', 'd-b']);
+    expect(links.find(l => l.source === 'a' && l.target === 'd')!.sameProvider).toBe(true);
+    expect(links.find(l => l.source === 'a' && l.target === 'b')!.sameProvider).toBe(false);
+    expect(links.every(l => l.score >= 0.18 && l.score <= 1)).toBe(true);
+    // повторне надходження нічого не дублює
+    expect(idx.link(mk('a', 'p1', 'У Києві дрони атакували енергетичний об’єкт, поранено 3 людини'))).toEqual([]);
+    // scoreAgainst — ті самі зв’язки поста з усіма іншими (для повторного збереження)
+    expect(pairs(idx.scoreAgainst('a'))).toEqual(['a-b', 'a-d', 'c-a']);
   });
 
-  it('фільтр провайдерів і часове вікно', () => {
+  it('часове вікно', () => {
     const idx = new RelatednessIndex({ windowHours: 1 });
-    idx.add(mk('a', 'p1', 'Вибух на нафтобазі в Одесі'));
-    idx.add(mk('b', 'p2', 'Вибух на нафтобазі в Одесі', 120));
-    idx.add(mk('c', 'p3', 'Вибух на нафтобазі в Одесі', 5));
-    expect(idx.related('a').map(r => r.post.id)).toEqual(['c']);
-    expect(idx.related('a', { providerIds: new Set(['p2']) })).toEqual([]);
+    const links = linkAll(idx, [mk('a', 'p1', 'Вибух на нафтобазі в Одесі'), mk('b', 'p2', 'Вибух на нафтобазі в Одесі', 120), mk('c', 'p3', 'Вибух на нафтобазі в Одесі', 5)]);
+    // b — через 2 год після a і майже через 2 год після c: поза вікном 1 год
+    expect(pairs(links)).toEqual(['a-c']);
   });
 
-  it('видалення очищає частоти', () => {
+  it('maxLinks: новий пост зберігає лише найсхожіші зв’язки', () => {
+    const idx = new RelatednessIndex({ maxLinks: 2 });
+    linkAll(idx, [
+      mk('a', 'p1', 'Вибух на нафтобазі в Одесі, пожежу гасять рятувальники'),
+      mk('b', 'p2', 'Вибух на нафтобазі в Одесі, пожежу гасять рятувальники', 1),
+      mk('c', 'p3', 'Вибух на нафтобазі в Одесі', 2),
+    ]);
+    const links = idx.link(mk('d', 'p4', 'Вибух на нафтобазі в Одесі, пожежу гасять рятувальники', 3));
+    expect(links.map(l => l.source).sort()).toEqual(['a', 'b']);
+  });
+
+  it('кандидати: поширені слова не породжують порівнянь, ліміт кандидатів', () => {
+    const posts = [mk('a', 'p1', 'Вибух на нафтобазі в Одесі'), mk('b', 'p2', 'Вибух на нафтобазі в Одесі', 1)];
+    // кожне слово є в обох постах: при maxTermDf 1 кандидатів немає взагалі
+    expect(linkAll(new RelatednessIndex({ maxTermDf: 1 }), posts)).toEqual([]);
+    expect(linkAll(new RelatednessIndex({ maxTermDf: 2 }), posts)).toHaveLength(1);
+    const many = [0, 1, 2, 3].map(i => mk(`m${i}`, `p${i}`, 'Вибух на нафтобазі в Одесі', i));
+    const capped = new RelatednessIndex({ maxCandidates: 1 });
+    expect(capped.link(many[0])).toEqual([]);
+    linkAll(capped, many.slice(1, 3));
+    expect(capped.link(many[3])).toHaveLength(1);
+  });
+
+  it('видалення і pruneBefore очищають частоти й списки слів', () => {
     const idx = new RelatednessIndex();
-    idx.add(mk('a', 'p1', 'Тест один'));
-    idx.remove('a');
-    expect(idx.docs.size).toBe(0);
+    idx.add(mk('a', 'p1', 'Тест один', -120));
+    idx.add(mk('b', 'p2', 'Тест один'));
+    expect(idx.pruneBefore(new Date(now - 60 * 60_000).toISOString())).toBe(1);
+    expect(idx.has('a')).toBe(false);
+    // 'b' лишився і досі знаходиться новим постом
+    expect(idx.link(mk('c', 'p3', 'Тест один', 1)).map(l => l.source)).toEqual(['b']);
+    idx.remove('b'); idx.remove('c');
+    expect(idx.size).toBe(0);
     expect(idx.df.size).toBe(0);
   });
 });

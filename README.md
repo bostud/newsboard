@@ -9,9 +9,10 @@ PWA-портал, де користувач збирає дашборд із н�
 
 - **Портал:** готові дашборди, мої дашборди, публічні дашборди спільноти, копіювання чужого дашборда.
 - **Провайдери:** 12 новинних порталів з RSS (`packages/core/src/providers.ts`). Новий портал = один рядок або власний JSON через `PROVIDERS_FILE`.
-- **Рушій збору:** RSS 2.0, Atom і RDF; опитування кожні 3 хв, зберігання 72 год (обидва налаштовуються); дедуплікація.
-- **Дашборд:** лайв-стрім (SSE), групування за датою, мовою, джерелом, режим «Порівняння» колонками, карта згаданих місць.
-- **Спорідненість:** TF-IDF-схожість між джерелами у вікні 48 год, бонус за спільну локацію, правила для типу реакції.
+- **Рушій збору:** RSS 2.0, Atom і RDF; опитування кожні 3 хв, зберігання 72 год (обидва налаштовуються); дедуплікація; умовні запити (`ETag`/`Last-Modified`) і рідше опитування джерел із помилками.
+- **Дашборд:** лайв-стрім (SSE) з фільтром джерел, пошуком у заголовку або тексті і періодом «за останні 1/5/15/30 хв» (довші, до 72 год, — коли показано одне джерело), групування за датою, мовою, джерелом, режим «Порівняння» колонками, карта згаданих місць.
+- **Граф зв’язків (3D):** вузли — джерела або пости, лінії — споріднені пости. Колір вузла показує, скільки часу минуло від найновішого поста (шкала «Жовта» або «Спектр», діапазон 1 хв – 6 год, оновлення кожні 10–60 с). Клік по вузлу відкриває «колесо» постів, що гортається мишею; «Знайти зв’язки» відкриває в новій вкладці граф навколо поста (`/graph#<id>`), де колір — близькість у часі до обраного поста, а поріг «Мін. схожість» (типово 40%) прибирає слабкі зв’язки.
+- **Спорідненість:** TF-IDF-схожість у вікні 48 год, бонус за спільну локацію, правила для типу реакції. Зв’язки рахує воркер один раз, коли пост надходить, і зберігає в базі; API лише читає їх.
 - **PWA:** встановлюється на телефон і комп’ютер, офлайн показує останні завантажені дані.
 - **Без акаунтів:** дашборди прив’язані до анонімного токена пристрою. Вхід через OAuth — наступний крок.
 
@@ -19,10 +20,19 @@ PWA-портал, де користувач збирає дашборд із н�
 
 ```
 packages/core   спільний TypeScript: типи, провайдери, RSS-парсер, спорідненість, локації
-apps/api        Fastify API + PostgreSQL (pgvector), збір RSS, SSE-стрім
+apps/api        Fastify API + PostgreSQL (pgvector): src/main.ts — API, src/worker.ts — воркер збору і зв’язків
 apps/web        Next.js PWA
 services/nlp    місце для Python NLP-сервісу (етап 2)
 ```
+
+## Архітектура
+
+Два процеси над спільною базою PostgreSQL:
+
+- **Воркер** (`src/worker.ts`) опитує RSS: у кожного джерела власний розклад (інтервал ±10%), не більше `INGEST_CONCURRENCY` завантажень одночасно; незмінену стрічку (304 на `ETag`/`Last-Modified` або те саме тіло) не розбирає; джерело з помилками опитує рідше — пауза подвоюється до `POLL_MAX_BACKOFF_MINUTES`, `Retry-After` сервера враховується. Воркер зберігає нові пости, рахує їхні зв’язки і пише стан джерел. Новий пост порівнюється лише з постами, що мають спільні рідкісні слова, тож вартість не росте з розміром вікна, як у повному переборі. На старті дораховує зв’язки для постів, у яких їх ще немає. Потрібна рівно одна копія: індекс спорідненості живе в її пам’яті.
+- **API** (`src/main.ts`) лише читає пости, зв’язки й стан джерел, пише дашборди. Про нові пости дізнається через PostgreSQL `LISTEN/NOTIFY` і розсилає їх у лайв-стрім. Індексу в пам’яті не тримає, тож копій API може бути кілька.
+
+Обидва процеси застосовують міграції на старті (під блокуванням, тож одночасний старт безпечний).
 
 ## Запуск
 
@@ -37,11 +47,12 @@ docker compose up --build
 # або локально
 npm install
 cp .env.example .env            # необов'язково: щоб змінити типові значення
-npm run dev:api                 # міграції застосовуються автоматично
+npm run dev:api                 # API; міграції застосовуються автоматично
+npm run dev:worker              # воркер: збір RSS і зв’язки (без нього стрічка не оновлюється)
 npm run dev:web
 ```
 
-Демо без доступу до RSS: `DEMO=1 npm run dev:api` наповнює базу прикладовими постами і додає новий кожні `DEMO_INTERVAL_SECONDS` (типово 20 с).
+Демо без доступу до RSS: `DEMO=1 npm run dev:worker` наповнює базу прикладовими постами і додає новий кожні `DEMO_INTERVAL_SECONDS` (типово 20 с).
 
 ## Налаштування
 
@@ -55,12 +66,13 @@ npm run dev:web
 | --- | --- |
 | Сервер | `PORT`, `HOST`, `DATABASE_URL`, `CORS_ORIGIN`, `LOG_LEVEL` |
 | Провайдери | `PROVIDERS` (лише ці id), `PROVIDERS_FILE` (власний JSON-перелік) |
-| Збір RSS | `POLL_MINUTES`, `FETCH_TIMEOUT_SECONDS`, `USER_AGENT`, `SUMMARY_MAX_CHARS`, `RETENTION_HOURS` |
-| Спорідненість | `RELATED_WINDOW_HOURS`, `RELATED_MIN_SCORE`, `RELATED_LOCATION_BONUS`, `RELATED_LIMIT`, `REACTION_REPEAT_SCORE`, `REACTION_RETELL_SCORE`, `REACTION_DISTORTION_SCORE` |
-| Стрічка | `POSTS_DEFAULT_LIMIT`, `POSTS_MAX_LIMIT`, `SSE_PING_SECONDS`, `SSE_RETRY_SECONDS` |
+| Збір RSS (воркер) | `POLL_MINUTES`, `INGEST_CONCURRENCY`, `POLL_MAX_BACKOFF_MINUTES`, `FETCH_TIMEOUT_SECONDS`, `USER_AGENT`, `SUMMARY_MAX_CHARS`, `RETENTION_HOURS` |
+| Спорідненість | `RELATED_WINDOW_HOURS`, `RELATED_MIN_SCORE`, `RELATED_LOCATION_BONUS`, `RELATED_LIMIT`, `RELATED_MAX_TERM_DF`, `RELATED_MAX_CANDIDATES`, `RELATED_MAX_LINKS`, `REACTION_REPEAT_SCORE`, `REACTION_RETELL_SCORE`, `REACTION_DISTORTION_SCORE` |
+| Стрічка | `POSTS_DEFAULT_LIMIT`, `POSTS_MAX_LIMIT`, `POSTS_MULTI_RANGE_MINUTES`, `SSE_PING_SECONDS`, `SSE_RETRY_SECONDS` |
+| Граф зв’язків | `GRAPH_MAX_POSTS`, `GRAPH_DEPTH`, `GRAPH_MAX_NODES` |
 | Дашборди | `DASHBOARD_NAME_MAX`, `DASHBOARD_MAX_PROVIDERS`, `DASHBOARDS_LIST_LIMIT` |
 | Демо | `DEMO`, `DEMO_INTERVAL_SECONDS` |
-| Веб | `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_POSTS_LIMIT`, `NEXT_PUBLIC_COLUMN_POSTS_LIMIT`, `NEXT_PUBLIC_RELATED_REFRESH_SECONDS`, `NEXT_PUBLIC_MAP_TILES_URL`, `NEXT_PUBLIC_MAP_ATTRIBUTION`, `NEXT_PUBLIC_MAP_CENTER`, `NEXT_PUBLIC_MAP_ZOOM` |
+| Веб | `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_POSTS_LIMIT`, `NEXT_PUBLIC_COLUMN_POSTS_LIMIT`, `NEXT_PUBLIC_RELATED_REFRESH_SECONDS`, `NEXT_PUBLIC_MAP_TILES_URL`, `NEXT_PUBLIC_MAP_ATTRIBUTION`, `NEXT_PUBLIC_MAP_CENTER`, `NEXT_PUBLIC_MAP_ZOOM`, `NEXT_PUBLIC_GRAPH_POSTS_LIMIT`, `NEXT_PUBLIC_GRAPH_TICK_SECONDS`, `NEXT_PUBLIC_GRAPH_RANGE_MINUTES` |
 
 ## Тести
 
@@ -75,8 +87,10 @@ TEST_DATABASE_URL=postgres://... npm test -w @news/api    # плюс перев�
 | --- | --- | --- |
 | GET | `/api/providers` | Провайдери з іконками і станом збору |
 | GET | `/api/meta` | Назви типів реакцій і довідник місць |
-| GET | `/api/posts?providers=a,b&limit=&before=` | Стрічка, найновіші першими |
+| GET | `/api/posts?providers=a,b&limit=&before=&since=&q=` | Стрічка, найновіші першими; `since` — від цього часу (довше за `POSTS_MULTI_RANGE_MINUTES` — лише для одного джерела, інакше 400), `q` — пошук у заголовку або тексті |
 | GET | `/api/posts/:id/related` | Споріднені пости інших джерел з типом реакції |
+| GET | `/api/graph?providers=a,b&limit=` | Граф зв’язків: найновіші пости і споріднення між ними |
+| GET | `/api/posts/:id/graph?depth=&same=&min=` | Граф навколо поста; `same=0` — без постів того самого джерела, `min` — мінімальна схожість зв’язків (0–1) |
 | GET | `/api/stream?providers=a,b` | Лайв-стрім нових постів (Server-Sent Events) |
 | GET/POST | `/api/dashboards` | Список (готові, мої, спільноти) / створення |
 | GET/PUT/DELETE | `/api/dashboards/:id` | Перегляд / зміна / видалення (лише власник) |
@@ -88,4 +102,6 @@ TEST_DATABASE_URL=postgres://... npm test -w @news/api    # плюс перев�
 - Адреси RSS-стрічок треба перевірити після першого запуску: сторінка «Провайдери» показує стан кожної.
 - Спорідненість одномовна: українські й англійські версії однієї новини поки не зв’язуються. Це вирішать ембединги на етапі 2.
 - Тип реакції визначають прості правила, тому це оцінка, а не вердикт.
+- Схожість фіксується на момент надходження поста. Новий пост зберігає до `RELATED_MAX_LINKS` найсхожіших зв’язків, а пари, у яких спільні лише дуже поширені слова, не порівнюються.
+- Індекс воркера тримає пости вікна в пам’яті: приблизно 3 КБ на пост. Для тисяч джерел наступний крок — ембединги й пошук у pgvector.
 - Повний текст статей не зберігається: лише заголовок, короткий опис і посилання на оригінал.

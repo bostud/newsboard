@@ -1,29 +1,78 @@
-// Планувальник збору: періодично опитує RSS-провайдерів.
-import { fetchFeed, type FetchOptions, type Provider } from '@news/core';
-import type { FeedService } from './feed';
+// Запис стрічки (працює у воркері): зберігає нові пости, рахує їхні зв’язки один раз і повідомляє API.
+import { RelatednessIndex, type Post, type RelatednessOptions, type ScoredLink } from '@news/core';
+import type { Repo } from './repo';
+import type { PostBus } from './bus';
 
-export interface ProviderStatus { ok: boolean | null; lastRun: string | null; lastError: string | null; ingested: number }
+type Log = Pick<Console, 'info' | 'warn'>;
 
-export function startIngestion(feed: FeedService, providers: Provider[], opts: { intervalMs: number; fetch?: FetchOptions; log?: Pick<Console, 'info' | 'warn'> }) {
-  const { intervalMs, fetch: fetchOpts = {}, log = console } = opts;
-  const status: Record<string, ProviderStatus> = Object.fromEntries(providers.map(p => [p.id, { ok: null, lastRun: null, lastError: null, ingested: 0 }]));
+export class Ingestor {
+  readonly index: RelatednessIndex;
+  /** Пости, зв’язки яких не вдалося зберегти: повторюємо з наступним надходженням або очищенням */
+  private retry = new Set<string>();
 
-  async function pollOne(p: Provider) {
-    const s = status[p.id];
-    s.lastRun = new Date().toISOString();
+  constructor(private repo: Repo, private bus: PostBus, private o: { retentionHours?: number; related?: RelatednessOptions; log?: Log } = {}) {
+    this.index = new RelatednessIndex(o.related);
+  }
+
+  private get log(): Log { return this.o.log ?? console; }
+  private ago(hours: number) { return new Date(Date.now() - hours * 3_600_000).toISOString(); }
+  private retentionCutoff() { return this.ago(this.o.retentionHours ?? 72); }
+  private windowCutoff() { return this.ago(this.index.windowHours); }
+
+  /**
+   * Після старту: пости вікна зберігання — в індекс; тим, для яких зв’язків ще немає
+   * (збій або пости до появи зв’язків), — дораховує. Кожна пара рахується один раз:
+   * спершу в індекс ідуть опрацьовані пости, потім по одному — неопрацьовані.
+   */
+  async warmUp(): Promise<{ indexed: number; linked: number }> {
+    const cutoff = this.retentionCutoff();
+    const [posts, unlinked] = await Promise.all([this.repo.postsSince(cutoff), this.repo.unlinkedSince(cutoff)]);
+    for (const p of posts) if (!unlinked.has(p.id)) this.index.add(p);
+    const todo = posts.filter(p => unlinked.has(p.id));
+    for (let i = 0; i < todo.length; i += 500) {
+      const part = todo.slice(i, i + 500);
+      await this.repo.saveLinks(part.flatMap(p => this.index.link(p)), part.map(p => p.id));
+    }
+    // зв’язки шукаються лише в часовому вікні: старіші пости новим уже не споріднені
+    this.index.pruneBefore(this.windowCutoff());
+    return { indexed: this.index.size, linked: todo.length };
+  }
+
+  async ingest(posts: Post[]): Promise<Post[]> {
+    const cutoff = this.retentionCutoff();
+    const fresh = await this.repo.insertPosts(posts.filter(p => p.publishedAt >= cutoff));
+    if (!fresh.length) return fresh;
     try {
-      const fresh = await feed.ingest(await fetchFeed(p, fetchOpts));
-      s.ok = true; s.lastError = null; s.ingested += fresh.length;
-      if (fresh.length) log.info(`[${p.id}] +${fresh.length}`);
+      await this.save(fresh.flatMap(p => this.index.link(p)), fresh.map(p => p.id));
+    } finally {
+      // стрічка має показати пост, навіть якщо зв’язки збережуться пізніше
+      await this.bus.publish(fresh.map(p => p.id)).catch(e => this.log.warn(`[ingest] сповіщення не надіслано: ${e.message}`));
+    }
+    return fresh;
+  }
+
+  async prune() {
+    for (const id of await this.repo.deleteOlderThan(this.retentionCutoff())) { this.index.remove(id); this.retry.delete(id); }
+    this.index.pruneBefore(this.windowCutoff());
+    await this.flushRetry();
+  }
+
+  private async save(links: ScoredLink[], ids: string[]) {
+    await this.flushRetry();
+    try {
+      await this.repo.saveLinks(links, ids);
     } catch (e) {
-      s.ok = false; s.lastError = (e as Error).message;
-      log.warn(`[${p.id}] ${s.lastError}`);
+      ids.forEach(id => this.retry.add(id));
+      this.log.warn(`[ingest] зв’язки ${ids.length} постів не збережено, повторю пізніше: ${(e as Error).message}`);
     }
   }
 
-  const runAll = async () => { await Promise.allSettled(providers.map(pollOne)); await feed.prune(); };
-  const first = runAll();
-  const timer = setInterval(runAll, intervalMs);
-  timer.unref();
-  return { status, first, runAll, stop: () => clearInterval(timer) };
+  private async flushRetry() {
+    if (!this.retry.size) return;
+    const ids = [...this.retry].filter(id => this.index.has(id));
+    try {
+      await this.repo.saveLinks(ids.flatMap(id => this.index.scoreAgainst(id)), ids);
+      this.retry.clear();
+    } catch { /* лишаються в черзі */ }
+  }
 }

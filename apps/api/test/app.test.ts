@@ -3,18 +3,23 @@ import type { AddressInfo } from 'node:net';
 import { buildApp } from '../src/app';
 import { MemoryRepo } from '../src/repo';
 import { FeedService } from '../src/feed';
+import { Ingestor } from '../src/ingest';
+import { MemoryBus } from '../src/bus';
 import { mkPost } from './helpers';
 import { providers } from '@news/core';
 
+// воркер (Ingestor) і API (FeedService) в одному процесі: спільне сховище і канал подій
 const repo = new MemoryRepo();
-const feed = new FeedService(repo);
+const bus = new MemoryBus();
+const ingestor = new Ingestor(repo, bus);
+const feed = new FeedService(repo, bus);
 const app = buildApp({ repo, feed });
 const limited = buildApp({ repo, feed, options: { providers: providers.filter(p => ['pravda', 'nv'].includes(p.id)), postsMaxLimit: 1 } });
 const TOKEN = 'test-owner-token-0001';
 const OTHER = 'test-owner-token-0002';
 
 beforeAll(async () => {
-  await feed.ingest([
+  await ingestor.ingest([
     mkPost('aa01', 'pravda', 'У Києві дрони атакували енергетичний об’єкт', 30),
     mkPost('aa02', 'suspilne', 'Дрони атакували енергетичний об’єкт у Києві', 20),
     mkPost('aa03', 'bbc-world', 'Markets rally in London', 10, 'en'),
@@ -29,6 +34,10 @@ describe('пости', () => {
     const list = res.json();
     expect(list.length).toBeGreaterThanOrEqual(10);
     expect(list.every((p: any) => p.url.startsWith('https://') && p.icon)).toBe(true);
+    expect(list.find((p: any) => p.id === 'pravda').status).toBeNull();
+    await repo.saveProviderStatus('pravda', { ok: true, lastRun: '2026-01-01T00:00:00.000Z', lastError: null, ingested: 5, nextRun: null, failures: 0 });
+    const after = (await app.inject('/api/providers')).json();
+    expect(after.find((p: any) => p.id === 'pravda').status).toMatchObject({ ok: true, ingested: 5 });
   });
 
   it('стара новина за межами вікна не зберігається', async () => {
@@ -40,6 +49,24 @@ describe('пости', () => {
     const ua = (await app.inject('/api/posts?providers=pravda,suspilne,unknown')).json();
     expect(ua.map((p: any) => p.id)).toEqual(['aa02', 'aa01']);
     expect(ua[0].locations).toEqual(['kyiv']);
+  });
+
+  it('період since і пошук q', async () => {
+    const ids = async (qs: string) => (await app.inject(`/api/posts?${qs}`)).json().map((p: any) => p.id);
+    const since = (min: number) => encodeURIComponent(new Date(Date.now() - min * 60_000).toISOString());
+    expect(await ids(`since=${since(25)}`)).toEqual(['aa03', 'aa02']);
+    expect(await ids(`since=${since(15)}&providers=pravda,suspilne`)).toEqual([]);
+    // довше за 30 хв — лише для одного джерела
+    expect((await app.inject(`/api/posts?since=${since(60)}`)).statusCode).toBe(400);
+    expect((await app.inject(`/api/posts?since=${since(60)}&providers=pravda,suspilne`)).statusCode).toBe(400);
+    expect(await ids(`since=${since(60)}&providers=pravda`)).toEqual(['aa01']);
+    // пошук без урахування регістру, апостроф будь-який, % і _ — звичайні символи
+    expect(await ids(`q=${encodeURIComponent('ДРОНИ')}`)).toEqual(['aa02', 'aa01']);
+    expect(await ids(`q=${encodeURIComponent("об'єкт у")}`)).toEqual(['aa02']);
+    expect(await ids(`q=london`)).toEqual(['aa03']);
+    expect(await ids(`q=${encodeURIComponent('%')}`)).toEqual([]);
+    expect(await ids(`q=${encodeURIComponent('дрони')}&since=${since(25)}`)).toEqual(['aa02']);
+    expect(await ids(`q=${encodeURIComponent('   ')}`)).toEqual(['aa03', 'aa02', 'aa01']);
   });
 
   it('спорідненість', async () => {
@@ -55,6 +82,43 @@ describe('пости', () => {
   });
 });
 
+describe('граф зв’язків', () => {
+  it('/api/graph: пости провайдерів і зв’язки між ними', async () => {
+    const g = (await app.inject('/api/graph?providers=pravda,suspilne,bbc-world')).json();
+    expect(g.posts.map((p: any) => p.id)).toEqual(['aa03', 'aa02', 'aa01']);
+    expect(g.links).toHaveLength(1);
+    expect(g.links[0]).toMatchObject({ source: 'aa01', target: 'aa02' });
+    expect(g.links[0].score).toBeGreaterThan(0.5);
+    const only = (await app.inject('/api/graph?providers=pravda')).json();
+    expect(only.links).toEqual([]);
+    expect((await limited.inject('/api/graph?limit=1000')).json().posts.length).toBeLessThanOrEqual(400);
+  });
+
+  it('/api/posts/:id/graph: граф навколо поста', async () => {
+    const g = (await app.inject('/api/posts/aa01/graph')).json();
+    expect(g.center).toBe('aa01');
+    expect(g.posts.map((p: any) => p.id).sort()).toEqual(['aa01', 'aa02']);
+    expect(g.links).toHaveLength(1);
+    const lonely = (await app.inject('/api/posts/aa03/graph')).json();
+    expect(lonely.posts.map((p: any) => p.id)).toEqual(['aa03']);
+    expect((await app.inject('/api/posts/ffff/graph')).statusCode).toBe(404);
+    // пости того самого джерела: типово враховуються, same=0 — ні
+    await ingestor.ingest([mkPost('aa04', 'pravda', 'Дрони атакували енергетичний об’єкт у Києві: подробиці', 5)]);
+    const withSame = (await app.inject('/api/posts/aa01/graph')).json();
+    expect(withSame.posts.map((p: any) => p.id)).toContain('aa04');
+    expect(withSame.links.some((l: any) => [l.source, l.target].sort().join() === 'aa01,aa04')).toBe(true);
+    const cross = (await app.inject('/api/posts/aa01/graph?same=0')).json();
+    expect(cross.links.some((l: any) => [l.source, l.target].sort().join() === 'aa01,aa04')).toBe(false);
+    // поріг схожості: слабші зв’язки і пости, досяжні лише через них, відсікаються
+    const weak = withSame.links.find((l: any) => [l.source, l.target].includes('aa04')).score;
+    const strict = (await app.inject(`/api/posts/aa01/graph?min=${weak + 0.01}`)).json();
+    expect(strict.posts.map((p: any) => p.id)).not.toContain('aa04');
+    expect(strict.links.every((l: any) => l.score >= weak + 0.01)).toBe(true);
+    const loose = (await app.inject('/api/posts/aa01/graph?min=abc')).json();
+    expect(loose.posts.length).toBe(withSame.posts.length);
+  });
+});
+
 describe('налаштування', () => {
   it('обмежений перелік провайдерів і ліміт стрічки', async () => {
     expect((await limited.inject('/api/providers')).json().map((p: any) => p.id)).toEqual(['pravda', 'nv']);
@@ -64,6 +128,7 @@ describe('налаштування', () => {
     const meta = (await limited.inject('/api/meta')).json();
     expect(meta.relatedWindowHours).toBe(48);
     expect(meta.limits.dashboardNameMax).toBe(80);
+    expect(meta.limits.postsMultiRangeMinutes).toBe(30);
   });
 });
 
@@ -75,7 +140,7 @@ describe('лайв-стрім', () => {
     const res = await fetch(`http://127.0.0.1:${port}/api/stream?providers=nv`, { signal: ctrl.signal });
     const reader = res.body!.getReader();
     await reader.read();
-    await feed.ingest([mkPost('bb00', 'pravda', 'Інший провайдер', 0), mkPost('bb01', 'nv', 'Новий пост', 0)]);
+    await ingestor.ingest([mkPost('bb00', 'pravda', 'Інший провайдер', 0), mkPost('bb01', 'nv', 'Новий пост', 0)]);
     let text = '';
     while (!text.includes('bb01')) text += new TextDecoder().decode((await reader.read()).value);
     expect(text).toMatch(/event: post/);

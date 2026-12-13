@@ -50,6 +50,10 @@ export function loadConfig(env: Env = process.env) {
 
     providers: loadProviders(env),
     pollMinutes: num(env, 'POLL_MINUTES', 3, { min: 0.1 }),
+    // скільки стрічок воркер завантажує одночасно
+    ingestConcurrency: num(env, 'INGEST_CONCURRENCY', 20, { min: 1, max: 1000 }),
+    // джерело з помилками опитується рідше: пауза подвоюється до цієї межі
+    pollMaxBackoffMinutes: num(env, 'POLL_MAX_BACKOFF_MINUTES', 60, { min: 1 }),
     fetchTimeoutMs: num(env, 'FETCH_TIMEOUT_SECONDS', 15, { min: 1 }) * 1000,
     userAgent: str(env, 'USER_AGENT', 'news-portal/0.1 (+rss reader)'),
     summaryMaxChars: num(env, 'SUMMARY_MAX_CHARS', 600, { min: 0 }),
@@ -60,6 +64,11 @@ export function loadConfig(env: Env = process.env) {
       minScore: num(env, 'RELATED_MIN_SCORE', 0.18, { min: 0, max: 1 }),
       locationBonus: num(env, 'RELATED_LOCATION_BONUS', 0.1, { min: 0, max: 1 }),
       limit: num(env, 'RELATED_LIMIT', 30, { min: 1 }),
+      // пошук зв’язків у воркері: слова, частіші за maxTermDf постів вікна, кандидатів не дають;
+      // не більше maxCandidates порівнянь і maxLinks збережених зв’язків на новий пост
+      maxTermDf: num(env, 'RELATED_MAX_TERM_DF', 2000, { min: 1 }),
+      maxCandidates: num(env, 'RELATED_MAX_CANDIDATES', 2000, { min: 1 }),
+      maxLinks: num(env, 'RELATED_MAX_LINKS', 50, { min: 1 }),
       thresholds: {
         repeat: num(env, 'REACTION_REPEAT_SCORE', 0.6, { min: 0, max: 1 }),
         retell: num(env, 'REACTION_RETELL_SCORE', 0.3, { min: 0, max: 1 }),
@@ -69,6 +78,8 @@ export function loadConfig(env: Env = process.env) {
 
     postsDefaultLimit: num(env, 'POSTS_DEFAULT_LIMIT', 200, { min: 1 }),
     postsMaxLimit: num(env, 'POSTS_MAX_LIMIT', 1000, { min: 1 }),
+    // фільтр «за останні N хв» для кількох джерел; довші періоди — лише для одного джерела
+    postsMultiRangeMinutes: num(env, 'POSTS_MULTI_RANGE_MINUTES', 30, { min: 1 }),
     ssePingSeconds: num(env, 'SSE_PING_SECONDS', 25, { min: 1 }),
     sseRetrySeconds: num(env, 'SSE_RETRY_SECONDS', 5, { min: 1 }),
 
@@ -76,6 +87,13 @@ export function loadConfig(env: Env = process.env) {
       nameMax: num(env, 'DASHBOARD_NAME_MAX', 80, { min: 1 }),
       maxProviders: num(env, 'DASHBOARD_MAX_PROVIDERS', 50, { min: 1 }),
       listLimit: num(env, 'DASHBOARDS_LIST_LIMIT', 200, { min: 1 }),
+    },
+
+    graph: {
+      // граф дашборда віддає пости разом зі зв’язками між ними, тож його розмір обмежено окремо від стрічки
+      maxPosts: num(env, 'GRAPH_MAX_POSTS', 400, { min: 1, max: 2000 }),
+      depth: num(env, 'GRAPH_DEPTH', 2, { min: 1, max: 4 }),
+      maxNodes: num(env, 'GRAPH_MAX_NODES', 150, { min: 1, max: 1000 }),
     },
 
     demo: bool(env, 'DEMO'),

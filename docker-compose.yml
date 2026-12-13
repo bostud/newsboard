@@ -24,6 +24,18 @@ services:
     ports: ["${API_PORT:-4000}:4000"]
     depends_on: { db: { condition: service_healthy } }
 
+  # збір RSS і підрахунок зв’язків; рівно одна копія
+  worker:
+    build: { context: ., dockerfile: apps/api/Dockerfile }
+    command: ["npx", "tsx", "src/worker.ts"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-news}
+    depends_on: { db: { condition: service_healthy } }
+    restart: unless-stopped
+
   web:
     build:
       context: .
@@ -37,6 +49,9 @@ services:
         NEXT_PUBLIC_MAP_ATTRIBUTION: ${NEXT_PUBLIC_MAP_ATTRIBUTION:-}
         NEXT_PUBLIC_MAP_CENTER: ${NEXT_PUBLIC_MAP_CENTER:-}
         NEXT_PUBLIC_MAP_ZOOM: ${NEXT_PUBLIC_MAP_ZOOM:-}
+        NEXT_PUBLIC_GRAPH_POSTS_LIMIT: ${NEXT_PUBLIC_GRAPH_POSTS_LIMIT:-}
+        NEXT_PUBLIC_GRAPH_TICK_SECONDS: ${NEXT_PUBLIC_GRAPH_TICK_SECONDS:-}
+        NEXT_PUBLIC_GRAPH_RANGE_MINUTES: ${NEXT_PUBLIC_GRAPH_RANGE_MINUTES:-}
     ports: ["${WEB_PORT:-3000}:3000"]
     depends_on: [api]
 

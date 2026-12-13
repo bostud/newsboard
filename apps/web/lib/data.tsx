@@ -6,7 +6,7 @@ import { api, type ApiProvider, type Meta } from './api';
 interface Data { providers: ApiProvider[]; byId: Record<string, ApiProvider>; meta: Meta; error: string | null; ready: boolean }
 const empty: Data = {
   providers: [], byId: {}, error: null, ready: false,
-  meta: { reactions: {}, places: [], relatedWindowHours: 48, limits: { dashboardNameMax: 80, dashboardMaxProviders: 50, postsMaxLimit: 1000 } },
+  meta: { reactions: {}, places: [], relatedWindowHours: 48, limits: { dashboardNameMax: 80, dashboardMaxProviders: 50, postsMaxLimit: 1000, postsMultiRangeMinutes: 30 } },
 };
 const Ctx = createContext<Data>(empty);
 

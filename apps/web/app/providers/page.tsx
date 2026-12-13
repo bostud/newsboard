@@ -22,7 +22,12 @@ export default function ProvidersPage() {
                 <td>{p.country}</td>
                 <td>
                   {p.status?.ok === true && <span className="ok">працює · {p.status.ingested} постів</span>}
-                  {p.status?.ok === false && <span className="err" title={p.status.lastError ?? ''}>помилка</span>}
+                  {p.status?.ok === false && (
+                    <span className="err" title={p.status.lastError ?? ''}>
+                      помилка{(p.status.failures ?? 0) > 1 && <> {p.status.failures} рази поспіль</>}
+                      {p.status.nextRun && <span className="muted"> · наступна спроба о {hhmm(p.status.nextRun)}</span>}
+                    </span>
+                  )}
                   {!p.status?.ok && p.status?.ok !== false && <span className="muted">очікує</span>}
                 </td>
               </tr>
@@ -33,3 +38,5 @@ export default function ProvidersPage() {
     </section>
   );
 }
+
+const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' });

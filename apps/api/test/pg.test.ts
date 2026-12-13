@@ -1,10 +1,12 @@
 // Перевірка PgRepo на справжній PostgreSQL. Запускається, якщо задано TEST_DATABASE_URL.
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import pg from 'pg';
 import { providers } from '@news/core';
 import { migrate } from '../src/migrate';
 import { PgRepo } from '../src/repo';
 import { FeedService } from '../src/feed';
+import { Ingestor } from '../src/ingest';
+import { MemoryBus, PgBus } from '../src/bus';
 import { mkPost } from './helpers';
 
 const url = process.env.TEST_DATABASE_URL;
@@ -29,18 +31,67 @@ describe.skipIf(!url)('PgRepo (PostgreSQL)', () => {
   });
 
   it('вставка без дублікатів, вибірка, видалення старих', async () => {
-    const feed = new FeedService(repo);
-    const first = await feed.ingest([mkPost('p1', 'pravda', 'У Києві дрони', 30), mkPost('p2', 'nv', 'Дрони у Києві', 20)]);
+    const ingestor = new Ingestor(repo, new MemoryBus());
+    const first = await ingestor.ingest([mkPost('p1', 'pravda', 'У Києві дрони', 30), mkPost('p2', 'nv', 'Дрони у Києві', 20)]);
     expect(first.map(p => p.id)).toEqual(['p1', 'p2']);
     expect(await repo.insertPosts([mkPost('p1', 'pravda', 'У Києві дрони', 30)])).toEqual([]);
+    expect((await repo.listPosts({ q: "ДРОНИ у" })).map(p => p.id)).toEqual(['p2']);
+    expect((await repo.listPosts({ q: '100%' })).map(p => p.id)).toEqual([]);
+    expect((await repo.listPosts({ since: new Date(Date.now() - 25 * 60_000).toISOString() })).map(p => p.id)).toEqual(['p2']);
     const list = await repo.listPosts({ providerIds: ['nv'] });
     expect(list.map(p => p.id)).toEqual(['p2']);
     expect(list[0].locations).toEqual(['kyiv']);
     await repo.insertPosts([mkPost('old', 'nv', 'Стара', 60 * 24 * 30)]);
     expect(await repo.deleteOlderThan(new Date(Date.now() - 86_400_000).toISOString())).toEqual(['old']);
-    const warm = new FeedService(repo);
-    await warm.warmUp();
-    expect(warm.index.related('p1').map(r => r.post.id)).toEqual(['p2']);
+    // зв’язок збережено одразу; новий воркер нічого не дораховує
+    const feed = new FeedService(repo, new MemoryBus());
+    expect((await feed.related((await repo.getPost('p1'))!)).map(r => r.post.id)).toEqual(['p2']);
+    const warm = new Ingestor(repo, new MemoryBus());
+    expect(await warm.warmUp()).toEqual({ indexed: 2, linked: 0 });
+  });
+
+  it('зв’язки: збереження, сусіди, зв’язки набору, дорахунок неопрацьованих, каскадне видалення', async () => {
+    await repo.insertPosts([
+      mkPost('q1', 'pravda', 'Вибух на нафтобазі в Одесі, пожежу гасять рятувальники', 30),
+      mkPost('q2', 'suspilne', 'Вибух на нафтобазі в Одесі', 25),
+      mkPost('q3', 'pravda', 'Нафтобаза в Одесі: рятувальники гасять пожежу після вибуху', 20),
+    ]);
+    expect([...await repo.unlinkedSince(new Date(0).toISOString())].sort()).toEqual(['q1', 'q2', 'q3']);
+    const ingestor = new Ingestor(repo, new MemoryBus());
+    expect((await ingestor.warmUp()).linked).toBe(3);
+    expect((await repo.unlinkedSince(new Date(0).toISOString())).size).toBe(0);
+    const near = await repo.neighbours(['q1'], { minScore: 0, sameProvider: true, limit: 10 });
+    expect(near.map(n => n.post.id).sort()).toEqual(['q2', 'q3']);
+    expect(near[0].post.locations).toEqual(['odesa']);
+    expect(near[0].score).toBeGreaterThanOrEqual(near[1].score);
+    expect((await repo.neighbours(['q1'], { minScore: 0, sameProvider: false, limit: 10 })).map(n => n.post.id)).toEqual(['q2']);
+    expect((await repo.neighbours(['q1'], { minScore: 0, sameProvider: true, limit: 1 }))).toHaveLength(1);
+    expect((await repo.neighbours(['q1', 'q3'], { minScore: 0, sameProvider: false, providerIds: ['suspilne'], limit: 10 })).map(n => n.center)).toEqual(['q1', 'q3']);
+    const among = await repo.linksAmong(['q1', 'q2', 'q3'], { minScore: 0, sameProvider: true });
+    expect(among.map(l => `${l.source}-${l.target}`).sort()).toEqual(['q1-q2', 'q1-q3', 'q2-q3']);
+    expect(typeof among[0].score).toBe('number');
+    // повторне збереження не дублює; зв’язок з неіснуючим постом пропускається
+    await repo.saveLinks([...among, { source: 'q1', target: 'nope', score: 0.5, sameProvider: false }], []);
+    expect(await repo.linksAmong(['q1', 'q2', 'q3'], { minScore: 0, sameProvider: true })).toHaveLength(3);
+    await pool.query(`DELETE FROM posts WHERE id = 'q2'`);
+    expect(await repo.linksAmong(['q1', 'q2', 'q3'], { minScore: 0, sameProvider: true })).toHaveLength(1);
+  });
+
+  it('стан джерел', async () => {
+    const st = { ok: false, lastRun: '2026-01-01T00:00:00.000Z', lastError: 'HTTP 500', ingested: 7, nextRun: '2026-01-01T00:04:00.000Z', failures: 3 };
+    await repo.saveProviderStatus('pravda', st);
+    expect((await repo.providerStatus()).pravda).toEqual(st);
+  });
+
+  it('канал подій: NOTIFY від воркера доходить до API', async () => {
+    const listener = new PgBus(pool, url!, { info: () => {}, warn: () => {} });
+    await listener.listen();
+    const got: string[] = [];
+    listener.subscribe(x => got.push(...x));
+    const many = Array.from({ length: 600 }, (_, i) => `id-${i}`);
+    await new PgBus(pool, url!).publish(many);
+    await vi.waitFor(() => expect(got).toEqual(many));
+    await listener.close();
   });
 
   it('дашборди: власник, публічність', async () => {

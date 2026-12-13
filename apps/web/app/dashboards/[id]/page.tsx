@@ -2,19 +2,20 @@
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { useParams } from 'next/navigation';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { clientConfig } from '@/lib/config';
-import { fmtDate, LANGS, useData } from '@/lib/data';
+import { useData } from '@/lib/data';
 import type { Dashboard, Post } from '@/lib/types';
 import { PostCard } from '@/components/PostCard';
 import { ProviderIcon } from '@/components/ProviderIcon';
 import { RelatedPanel } from '@/components/RelatedPanel';
+import { StreamView, type Group } from '@/components/StreamView';
 
 const MapView = dynamic(() => import('@/components/MapView'), { ssr: false, loading: () => <p className="muted">Завантаження карти…</p> });
+const GraphView = dynamic(() => import('@/components/GraphView'), { ssr: false, loading: () => <p className="muted">Завантаження графа…</p> });
 
-type View = 'stream' | 'columns' | 'map';
-type Group = 'none' | 'date' | 'lang' | 'source';
+type View = 'stream' | 'columns' | 'map' | 'graph';
 
 export default function DashboardPage() {
   const { id } = useParams<{ id: string }>();
@@ -47,14 +48,6 @@ export default function DashboardPage() {
     return () => es?.close();
   }, [dash]);
 
-  const groups = useMemo(() => {
-    const key = (p: Post) =>
-      group === 'date' ? fmtDate(p.publishedAt) : group === 'lang' ? LANGS[p.lang] ?? p.lang : group === 'source' ? byId[p.providerId]?.name ?? p.providerId : '';
-    const m = new Map<string, Post[]>();
-    for (const p of posts) m.set(key(p), [...(m.get(key(p)) ?? []), p]);
-    return [...m];
-  }, [posts, group, byId]);
-
   if (dash === undefined) return <p className="muted">Завантаження…</p>;
   if (dash === null) return <p>Дашборд не знайдено. <Link href="/">До порталу</Link></p>;
 
@@ -71,7 +64,7 @@ export default function DashboardPage() {
       </div>
       <div className="toolbar row wrap">
         <div className="seg" role="tablist">
-          {([['stream', 'Лайв-стрім'], ['columns', 'Порівняння'], ['map', 'Карта']] as const).map(([v, label]) => (
+          {([['stream', 'Лайв-стрім'], ['columns', 'Порівняння'], ['map', 'Карта'], ['graph', 'Граф зв’язків']] as const).map(([v, label]) => (
             <button key={v} role="tab" aria-selected={view === v} className={view === v ? 'on' : ''} onClick={() => setView(v)}>{label}</button>
           ))}
         </div>
@@ -91,12 +84,9 @@ export default function DashboardPage() {
       {!loaded && <p className="muted">Завантаження…</p>}
       {loaded && posts.length === 0 && <p className="muted">Поки немає постів. Перший збір стрічок триває кілька хвилин після запуску сервера.</p>}
 
-      {view === 'stream' && groups.map(([k, list]) => (
-        <div key={k || 'all'}>
-          {k && <h2 className="group">{k} <span className="muted small">{list.length}</span></h2>}
-          <div className="feed">{list.map(p => <PostCard key={p.id} post={p} fresh={fresh.has(p.id)} onOpen={setOpenId} />)}</div>
-        </div>
-      ))}
+      {view === 'stream' && posts.length > 0 && (
+        <StreamView dashboardId={dash.id} providers={dash.providers} livePosts={posts} fresh={fresh} group={group} onOpen={setOpenId} />
+      )}
 
       {view === 'columns' && (
         <div className="columns">
@@ -113,6 +103,7 @@ export default function DashboardPage() {
       )}
 
       {view === 'map' && <MapView posts={posts} />}
+      {view === 'graph' && <GraphView providers={dash.providers} livePosts={posts} />}
       {openId && <RelatedPanel postId={openId} onClose={close} />}
     </section>
   );

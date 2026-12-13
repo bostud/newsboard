@@ -232,3 +232,6 @@ coverage/
 !.env.example
 # правило Python «lib/» вище не має чіпати код веб-клієнта
 !apps/web/lib/
+
+# graphify knowledge graph output
+graphify-out/

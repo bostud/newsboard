@@ -1,2 +1,2 @@
-export type { Dashboard, Post, Provider, RelatedPost, ReactionType } from '@news/core';
-export interface ProviderStatusLike { ok: boolean | null; lastRun: string | null; lastError: string | null; ingested: number }
+export type { Dashboard, Post, PostGraph, PostLink, Provider, RelatedPost, ReactionType } from '@news/core';
+export interface ProviderStatusLike { ok: boolean | null; lastRun: string | null; lastError: string | null; ingested: number; nextRun?: string | null; failures?: number }
