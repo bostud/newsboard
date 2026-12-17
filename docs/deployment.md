@@ -46,7 +46,7 @@ flowchart LR
    sudo install -d -o deploy -g deploy /opt/apps/newsboard
    ```
 
-У GitHub секрети й змінні не потрібні. Репозиторій `bostud/deploys` має дозволяти виклик своїх workflows (Settings → Actions → Access).
+У GitHub секрети й змінні не потрібні. newsboard публічний, а публічний репозиторій не може викликати workflows приватного. Тому `bostud/deploys` має бути публічним (або newsboard приватним, і тоді в `bostud/deploys` увімкнено Settings → Actions → Access). Див. `bostud/deploys` docs/rollout.md, крок 0 і §1.2.1.
 
 ## Розгортання
 
