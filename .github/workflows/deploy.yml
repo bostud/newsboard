@@ -1,0 +1,58 @@
+# Розгортання на VPS (docs/deployment.md): Actions → deploy → Run workflow з main.
+#   ci → образи newsboard-api, newsboard-web :sha у GHCR → deploy-app на сервері
+# Збирання й розгортання — спільні workflows bostud/deploys. Доступ до сервера
+# і .env беруться з Infisical через OIDC, тож у репозиторії немає секретів.
+name: deploy
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    name: guard (main only)
+    runs-on: ubuntu-latest
+    steps:
+      - if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::deploys run only from main, not '$GITHUB_REF'"
+          exit 1
+
+  ci:
+    needs: guard
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: ci
+    uses: bostud/deploys/.github/workflows/build-push.yml@v1
+    permissions:
+      contents: read
+      packages: write
+      # APP_DOMAIN з Infisical вшивається у веб як NEXT_PUBLIC_API_URL.
+      id-token: write
+    with:
+      images: |
+        [{"name": "newsboard-api", "context": ".", "dockerfile": "apps/api/Dockerfile"},
+         {"name": "newsboard-web", "context": ".", "dockerfile": "apps/web/Dockerfile",
+          "build-args": "NEXT_PUBLIC_API_URL=https://${APP_DOMAIN}"}]
+      tags: ${{ github.sha }}
+      skip-if-exists: true
+      infisical-project: newsboard
+      infisical-env: prod
+
+  deploy:
+    needs: build
+    uses: bostud/deploys/.github/workflows/deploy.yml@v1
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      app: newsboard
+      image-registry: ${{ needs.build.outputs.registry }}
+      image-tag: ${{ github.sha }}
+      files: deploy/compose.yaml deploy/pre-deploy.sh
+      infisical-project: newsboard
+      infisical-env: prod
+      health-url: https://${APP_DOMAIN}/api/health
