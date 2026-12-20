@@ -38,16 +38,42 @@ export const places: Place[] = [
 
 const WORD = /[\p{L}.]+/gu;
 
-export function extractLocations(s: string): string[] {
+/** Чи збігається слово (у нижньому регістрі) з основою key. */
+const stemHit = (w: string, k: string) =>
+  // коротка основа має збігатися з початком слова й не бути частиною довшого слова
+  k.length <= 3 ? w === k || (w.startsWith(k) && w.length <= k.length + 3) : w.startsWith(k);
+
+/**
+ * Місця, згадані в тексті, і слова, за якими їх знайдено (як вони написані в тексті, без повторів),
+ * у порядку довідника: { kyiv: ['Києві'], ... }.
+ */
+export function locationMatches(s: string): Record<string, string[]> {
   const lower = s.toLowerCase();
-  const words: string[] = lower.match(WORD) ?? [];
-  return places
-    .filter(p => p.keys.some(k =>
-      p.exact ? words.includes(k)
-        : k.includes(' ') ? lower.includes(k)
-          // коротка основа має збігатися з початком слова й не бути частиною довшого слова
-          : words.some(w => (k.length <= 3 ? w === k || (w.startsWith(k) && w.length <= k.length + 3) : w.startsWith(k)))))
-    .map(p => p.id);
+  const words: string[] = s.match(WORD) ?? [];
+  const out: Record<string, string[]> = {};
+  for (const p of places) {
+    const found = new Map<string, string>();
+    const add = (w: string, k: string) => {
+      // крапка в кінці — частіше розділовий знак, ніж частина слова (крім ключів на кшталт «u.s.»)
+      const shown = k.endsWith('.') ? w : w.replace(/\.+$/, '');
+      if (!found.has(shown.toLowerCase())) found.set(shown.toLowerCase(), shown);
+    };
+    for (const w of words) {
+      const lw = w.toLowerCase();
+      const k = p.keys.find(k => !k.includes(' ') && (p.exact ? lw === k : stemHit(lw, k)));
+      if (k) add(w, k);
+    }
+    for (const k of p.exact ? [] : p.keys.filter(k => k.includes(' '))) {
+      const at = lower.indexOf(k);
+      if (at >= 0) add(s.slice(at, at + k.length), k);
+    }
+    if (found.size) out[p.id] = [...found.values()];
+  }
+  return out;
+}
+
+export function extractLocations(s: string): string[] {
+  return Object.keys(locationMatches(s));
 }
 
 export const placeById: Record<string, Place> = Object.fromEntries(places.map(p => [p.id, p]));

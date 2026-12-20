@@ -25,3 +25,4 @@ export const useData = () => useContext(Ctx);
 export const LANGS: Record<string, string> = { uk: 'Українська', en: 'Англійська', ru: 'Російська' };
 export const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' });
 export const fmtDate = (iso: string) => new Date(iso).toLocaleDateString('uk-UA', { day: 'numeric', month: 'long', year: 'numeric' });
+export const fmtDateTime = (iso: string) => new Date(iso).toLocaleString('uk-UA', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });

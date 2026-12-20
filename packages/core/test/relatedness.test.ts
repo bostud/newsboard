@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RelatednessIndex, classify, extractLocations, type Post } from '../src';
+import { RelatednessIndex, classify, extractLocations, locationMatches, sharedTerms, type Post } from '../src';
 
 const now = Date.now();
 const mk = (id: string, providerId: string, title: string, minutes = 0, summary = ''): Post => ({
@@ -95,5 +95,28 @@ describe('extractLocations', () => {
     expect(extractLocations('Вибух у Києві та Харкові')).toEqual(['kyiv', 'kharkiv']);
     expect(extractLocations('Кримінальна справа щодо газу')).toEqual([]);
     expect(extractLocations('Strike in Gaza, talks in Washington')).toEqual(['washington', 'gaza']);
+  });
+});
+
+describe('locationMatches', () => {
+  it('повертає слова з тексту, за якими знайдено місце', () => {
+    expect(locationMatches('Українці та Україна. Удар по Києву. Київ.')).toEqual({
+      kyiv: ['Києву', 'Київ'],
+      ukraine: ['Українці', 'Україна'],
+    });
+    expect(locationMatches('Talks with the United States')).toEqual({ usa: ['United States'] });
+    expect(locationMatches('Кримінальна справа')).toEqual({});
+  });
+});
+
+describe('sharedTerms', () => {
+  it('повертає спільні слова: першими — зі спільних заголовків, у формі кожного поста', () => {
+    const a = { title: 'Лапін переміг Усика у Лондоні', summary: 'Бій тривав 12 раундів, Лапін задоволений' };
+    const b = { title: 'Усик програв Лапіну', summary: 'У Лондоні пройшов бій' };
+    const terms = sharedTerms(a, b);
+    expect(terms.map(t => t.word)).toEqual(['Лапін', 'Усика', 'Лондоні', 'Бій']);
+    expect(terms[0]).toEqual({ stem: 'лапі', word: 'Лапін', other: 'Лапіну' });
+    expect(sharedTerms(a, b, 2)).toHaveLength(2);
+    expect(sharedTerms({ title: 'та і в', summary: '' }, { title: 'та і в', summary: '' })).toEqual([]);
   });
 });
