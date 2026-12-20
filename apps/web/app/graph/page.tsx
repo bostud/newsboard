@@ -91,7 +91,7 @@ export default function PostGraphPage() {
               <span key={t}><i style={{ background: REACTION_COLORS[t] }} /> {meta.reactions[t] ?? t}</span>
             ))}
           </div>
-          <GraphStage model={model} now={now} palette={prefs.palette} rangeMs={prefs.rangeMs}
+          <GraphStage layout={prefs.layout} model={model} now={now} palette={prefs.palette} rangeMs={prefs.rangeMs}
             refTime={center ? Date.parse(center.publishedAt) : null} fitKey={`${data.center}|${minScore}|${prefs.range}`}
             empty="Немає даних для графа." labelPosts />
           <p className="muted small">

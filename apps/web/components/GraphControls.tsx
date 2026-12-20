@@ -1,7 +1,7 @@
 'use client';
 import type { ReactNode } from 'react';
 import { clientConfig } from '@/lib/config';
-import { fmtRange, PALETTES, RANGES, type Palette } from '@/lib/graph';
+import { fmtRange, LAYOUTS, PALETTES, RANGES, type GraphLayout, type Palette } from '@/lib/graph';
 import { usePref } from '@/lib/hooks';
 
 export const TICKS = [10, 20, 30, 60] as const;
@@ -18,7 +18,9 @@ export function useGraphPrefs(scope: 'dashboard' | 'post') {
   const [palette, setPalette] = usePref<Palette>('graph.palette', 'spectrum', PALETTE_IDS);
   const [tick, setTick] = usePref<number>('graph.tick', pick(TICKS, clientConfig.graph.tickSeconds, 10), TICKS);
   const [range, setRange] = usePref<number>(`graph.${scope}.range`, defRange, RANGES);
-  return { scope, palette, setPalette, tick, setTick, range, setRange, rangeMs: range * 60_000 };
+  // розкладка спільна для графа дашборда і графа зв’язків поста
+  const [layout, setLayout] = usePref<GraphLayout>('graph.layout', 'space', LAYOUTS);
+  return { scope, palette, setPalette, tick, setTick, range, setRange, rangeMs: range * 60_000, layout, setLayout };
 }
 
 type Prefs = ReturnType<typeof useGraphPrefs>;
@@ -26,6 +28,11 @@ type Prefs = ReturnType<typeof useGraphPrefs>;
 export function GraphControls({ prefs, children }: { prefs: Prefs; children?: ReactNode }) {
   return (
     <div className="toolbar row wrap graph-controls">
+      <div className="seg" role="tablist" aria-label="Розкладка графа">
+        {([['space', 'Простір', 'Вільна 3D-розкладка'], ['sphere', 'Сфера', 'Вузли на поверхні кулі: видно лише передню півкулю, обертайте кулю мишею']] as const).map(([l, label, title]) => (
+          <button key={l} role="tab" title={title} aria-selected={prefs.layout === l} className={prefs.layout === l ? 'on' : ''} onClick={() => prefs.setLayout(l)}>{label}</button>
+        ))}
+      </div>
       {children}
       <label>Шкала:{' '}
         <select value={prefs.palette} onChange={e => prefs.setPalette(e.target.value as Palette)}>
