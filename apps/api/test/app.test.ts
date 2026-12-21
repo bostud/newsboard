@@ -117,6 +117,32 @@ describe('граф зв’язків', () => {
     const loose = (await app.inject('/api/posts/aa01/graph?min=abc')).json();
     expect(loose.posts.length).toBe(withSame.posts.length);
   });
+
+  it('/api/posts/:id/origin, /spread і /api/spread/sizes: поширення історії', async () => {
+    await ingestor.ingest([
+      mkPost('sp01', 'pravda', 'Вибух на нафтобазі в Одесі, пожежу гасять рятувальники', 40),
+      mkPost('sp02', 'suspilne', 'Вибух на нафтобазі в Одесі: пожежу гасять рятувальники', 35),
+      mkPost('sp03', 'nv', 'Рятувальники гасять пожежу на нафтобазі в Одесі після вибуху', 30),
+    ]);
+    const origin = (await app.inject('/api/posts/sp03/origin')).json();
+    expect(origin.kind).toBe('copy');
+    expect(origin.origin.id).toBe('sp01');
+    expect((await app.inject('/api/posts/aa03/origin')).json()).toEqual({ kind: 'original', alone: true, later: 0 });
+
+    const spread = (await app.inject('/api/posts/sp02/spread')).json();
+    expect(spread.rootId).toBe('sp01');
+    expect(spread.selectedId).toBe('sp02');
+    expect(spread.nodes.map((n: any) => n.post.id)).toEqual(['sp01', 'sp02', 'sp03']); // у порядку публікації
+    expect(spread.nodes[0].parent).toBeNull();
+    // некоректний поріг — типовий (поріг на саме дерево перевіряє тест spreadTree у core)
+    expect((await app.inject('/api/posts/sp02/spread?min=abc')).json().nodes).toHaveLength(3);
+
+    const { sizes } = (await app.inject('/api/spread/sizes?ids=sp01,sp02,sp03,aa03,nope')).json();
+    expect(sizes).toEqual({ sp01: 3, sp02: 3, sp03: 3, aa03: 1 });
+    expect((await app.inject(`/api/spread/sizes?ids=${Array.from({ length: 101 }, (_, i) => `x${i}`).join(',')}`)).statusCode).toBe(400);
+    expect((await app.inject('/api/posts/ffff/spread')).statusCode).toBe(404);
+    expect((await app.inject('/api/posts/ffff/origin')).statusCode).toBe(404);
+  });
 });
 
 describe('налаштування', () => {

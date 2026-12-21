@@ -5,3 +5,4 @@ export * from './locations';
 export * from './rss';
 export * from './relatedness';
 export * from './origin';
+export * from './spread';

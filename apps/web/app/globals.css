@@ -165,3 +165,47 @@ code { background:var(--card); padding:1px 4px; border-radius:4px; border:1px so
 .stream-filters select { padding:6px; border-radius:6px; font:inherit; background:var(--card); color:var(--fg); border:1px solid var(--line); }
 .search { flex:1 1 260px; max-width:420px; padding:7px 10px; border-radius:8px; font:inherit; background:var(--card); color:var(--fg); border:1px solid var(--line); }
 .search:focus { outline:2px solid var(--accent2); outline-offset:0; }
+
+/* ---------- Поширення новини ---------- */
+.spread { display:grid; grid-template-columns:300px minmax(0, 1fr); gap:14px; align-items:start; }
+.spread-pick { position:sticky; top:64px; display:flex; flex-direction:column; gap:6px; max-height:calc(100vh - 80px); background:var(--card); border:1px solid var(--line); border-radius:12px; padding:8px; }
+.spread-pick input { padding:7px 10px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--fg); font:inherit; }
+.spread-pick .mp-list { padding:0; }
+.spread-pick .mp-title { font-weight:500; font-size:13px; }
+.spread-count { margin-left:auto; font-size:11px; font-weight:700; padding:0 7px; border-radius:10px; border:1px solid var(--line); color:var(--muted); white-space:nowrap; }
+.spread-count.on { color:#b45309; border-color:color-mix(in srgb, #f59e0b 50%, transparent); background:color-mix(in srgb, #f59e0b 16%, transparent); }
+.spread-count.wait { border-color:transparent; }
+@media (prefers-color-scheme: dark) { .spread-count.on { color:#fbbf24; } }
+.spread-main { min-width:0; display:flex; flex-direction:column; gap:10px; }
+.spread-summary { margin:0; }
+.spread-chart { overflow-x:auto; border:1px solid var(--line); border-radius:12px; background:var(--card); }
+.spread-chart svg { display:block; }
+.spread-chart .lane { fill:transparent; } .spread-chart .lane.odd { fill:color-mix(in srgb, var(--fg) 4%, transparent); }
+.spread-chart .lane-label { font-size:12px; font-weight:600; fill:var(--fg); }
+.spread-chart .tick { stroke:var(--line); stroke-dasharray:2 4; }
+.spread-chart .tick-label { font-size:11px; fill:var(--muted); }
+.spread-chart .edge-label { font-size:10px; font-weight:700; paint-order:stroke; stroke:var(--card); stroke-width:3px; }
+.spread-chart .node { cursor:pointer; outline:none; }
+.spread-chart .node circle:not(.focus-ring) { stroke:var(--card); stroke-width:2; }
+.spread-chart .node:hover circle:not(.focus-ring), .spread-chart .node:focus-visible circle:not(.focus-ring) { stroke:var(--fg); }
+.spread-chart .focus-ring { fill:none; stroke:var(--accent2); stroke-width:2; stroke-dasharray:3 2; }
+.spread-chart .node-mark { font-size:11px; fill:#22c55e; font-weight:700; }
+.spread-details { cursor:default; }
+.badge.role-root { background:color-mix(in srgb, #22c55e 18%, transparent); color:#15803d; }
+.badge.role-chain { background:color-mix(in srgb, #ef4444 15%, transparent); color:#b91c1c; }
+.badge.role-selected { background:color-mix(in srgb, #4a8fe7 18%, transparent); color:#1d4ed8; }
+.badge.role-after { background:color-mix(in srgb, #f59e0b 20%, transparent); color:#b45309; }
+.badge.role-other { background:var(--bg); color:var(--muted); border:1px solid var(--line); }
+@media (prefers-color-scheme: dark) {
+  .badge.role-root { color:#4ade80; } .badge.role-chain { color:#f87171; } .badge.role-selected { color:#93c5fd; } .badge.role-after { color:#fbbf24; }
+}
+.spread-table caption { text-align:left; padding:6px 10px; }
+.spread-table th, .spread-table td { padding:6px 10px; text-align:left; vertical-align:top; border-top:1px solid var(--line); }
+.spread-table tbody tr { cursor:pointer; }
+.spread-table tbody tr:hover, .spread-table tr.focus { background:color-mix(in srgb, var(--accent2) 8%, transparent); }
+.spread-table tr.role-root td:first-child { box-shadow:inset 3px 0 0 #22c55e; }
+.spread-table tr.role-chain td:first-child { box-shadow:inset 3px 0 0 #ef4444; }
+.spread-table tr.role-selected td:first-child { box-shadow:inset 3px 0 0 #4a8fe7; }
+.spread-table tr.role-after td:first-child { box-shadow:inset 3px 0 0 #f59e0b; }
+.spread-table tr.role-selected, .spread-table tr.role-root { font-weight:600; }
+@media (max-width: 900px) { .spread { grid-template-columns:1fr; } .spread-pick { position:static; max-height:320px; } }

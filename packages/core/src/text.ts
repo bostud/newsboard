@@ -64,6 +64,10 @@ export function numbers(s: string): Set<string> {
   return new Set((s.match(/\d+(?:[.,]\d+)?/g) ?? []).map(n => n.replace(',', '.')));
 }
 
+const NAMED = { laquo: '«', raquo: '»', mdash: '—', ndash: '–', hellip: '…', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', bdquo: '„' };
+/** Символ за кодом; некоректний код — пробіл (а не виняток посеред розбору стрічки). */
+const codePoint = (n: number) => (Number.isInteger(n) && n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : ' ');
+
 export function stripHtml(s: string): string {
   return s
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
@@ -74,7 +78,10 @@ export function stripHtml(s: string): string {
     .replace(/&#39;|&apos;/g, "'")
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
-    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&#(\d+);/g, (_, n) => codePoint(Number(n)))
+    // шістнадцяткові сутності: деякі стрічки (НВ) кодують так увесь текст — інакше всі їхні пости «схожі»
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => codePoint(parseInt(h, 16)))
+    .replace(/&(laquo|raquo|mdash|ndash|hellip|lsquo|rsquo|ldquo|rdquo|bdquo);/g, (_, name: keyof typeof NAMED) => NAMED[name])
     .replace(/&amp;/g, '&')
     .replace(/\s+/g, ' ')
     .trim();

@@ -10,7 +10,8 @@
     "./env-file": "./src/env-file.ts",
     "./locations": "./src/locations.ts",
     "./text": "./src/text.ts",
-    "./origin": "./src/origin.ts"
+    "./origin": "./src/origin.ts",
+    "./spread": "./src/spread.ts"
   },
   "scripts": {
     "test": "vitest run",

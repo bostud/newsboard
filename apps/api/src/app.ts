@@ -1,7 +1,7 @@
 // HTTP API на Fastify: провайдери, пости, спорідненість, лайв-стрім (SSE) і дашборди.
 import Fastify, { type FastifyRequest } from 'fastify';
 import cors from '@fastify/cors';
-import { REACTIONS, places, presetDashboards, providerIcon, providers as allProviders, type Dashboard, type PostGraph, type Provider } from '@news/core';
+import { ORIGINAL_MAX_SCORE, REACTIONS, places, presetDashboards, providerIcon, providers as allProviders, type Dashboard, type PostGraph, type Provider } from '@news/core';
 import type { Repo } from './repo';
 import type { FeedService } from './feed';
 
@@ -26,6 +26,8 @@ export interface AppOptions {
   dashboards: { nameMax: number; maxProviders: number };
   /** Граф зв’язків: ліміт постів для /api/graph, глибина і ліміт вузлів для графа навколо поста */
   graph: { maxPosts: number; depth: number; maxNodes: number };
+  /** Найбільше id в одному запиті /api/spread/sizes */
+  spreadSizesMax: number;
 }
 
 export const defaultAppOptions: AppOptions = {
@@ -39,6 +41,7 @@ export const defaultAppOptions: AppOptions = {
   sseRetrySeconds: 5,
   dashboards: { nameMax: 80, maxProviders: 50 },
   graph: { maxPosts: 400, depth: 2, maxNodes: 150 },
+  spreadSizesMax: 100,
 };
 
 export function buildApp(deps: { repo: Repo; feed: FeedService; options?: Partial<AppOptions> }) {
@@ -130,6 +133,34 @@ export function buildApp(deps: { repo: Repo; feed: FeedService; options?: Partia
     const minScore = req.query.min !== undefined && Number.isFinite(min) ? Math.min(Math.max(min, 0), 1) : undefined;
     const g = await feed.neighborhood(post, { depth, maxNodes: o.graph.maxNodes, providerIds: providerFilter(req.query.providers), sameProvider, minScore });
     return { center: post.id, ...g };
+  });
+
+  // Поширення історії поста: оригінал, дерево поширення і його розміри для стрічки.
+  // min — поріг схожості тієї самої історії (0.05–1), типово STORY_MIN_SCORE.
+  const storyScore = (raw: string | undefined) => {
+    const v = Number(raw);
+    return raw !== undefined && Number.isFinite(v) ? Math.min(Math.max(v, ORIGINAL_MAX_SCORE), 1) : undefined;
+  };
+  const spreadQuery = (min?: string) => ({ storyScore: storyScore(min), depth: o.graph.depth, maxNodes: o.graph.maxNodes });
+
+  app.get<{ Params: { id: string }; Querystring: { min?: string } }>('/api/posts/:id/origin', async (req, reply) => {
+    const post = await repo.getPost(req.params.id);
+    if (!post) return reply.code(404).send({ error: 'post not found' });
+    return feed.origin(post, spreadQuery(req.query.min));
+  });
+
+  app.get<{ Params: { id: string }; Querystring: { min?: string } }>('/api/posts/:id/spread', async (req, reply) => {
+    const post = await repo.getPost(req.params.id);
+    if (!post) return reply.code(404).send({ error: 'post not found' });
+    return feed.cachedSpread(post, spreadQuery(req.query.min));
+  });
+
+  // Розміри поширення для кількох постів одразу (лейбли у стрічці вкладки «Поширення»); невідомі id пропускаються.
+  app.get<{ Querystring: { ids?: string; min?: string } }>('/api/spread/sizes', async (req, reply) => {
+    const ids = [...new Set((req.query.ids ?? '').split(',').map(x => x.trim()).filter(Boolean))];
+    if (ids.length > o.spreadSizesMax) return reply.code(400).send({ error: `at most ${o.spreadSizesMax} ids` });
+    const posts = ids.length ? await repo.getPosts(ids) : [];
+    return { sizes: await feed.spreadSizes(posts, spreadQuery(req.query.min)) };
   });
 
   // Лайв-стрім: Server-Sent Events з новими постами обраних провайдерів.

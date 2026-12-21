@@ -1,4 +1,6 @@
 // Клієнт API. Імпортуємо з @news/core лише типи, щоб у браузер не потрапив серверний код.
+import type { OriginTrace } from '@news/core/origin';
+import type { PostSpread } from '@news/core/spread';
 import type { Dashboard, Post, PostGraph, Provider, ProviderStatusLike, RelatedPost } from './types';
 import { clientConfig } from './config';
 
@@ -45,6 +47,12 @@ export const api = {
     call<PostGraph>(`/api/graph?providers=${encodeURIComponent(providers.join(','))}&limit=${limit}`),
   postGraph: (id: string, minScore?: number) =>
     call<PostGraph & { center: string }>(`/api/posts/${encodeURIComponent(id)}/graph${minScore === undefined ? '' : `?min=${minScore}`}`),
+  /** min — поріг схожості тієї самої історії (типово на сервері STORY_MIN_SCORE) */
+  origin: (id: string, min?: number) => call<OriginTrace>(`/api/posts/${encodeURIComponent(id)}/origin${min === undefined ? '' : `?min=${min}`}`),
+  spread: (id: string, min?: number) => call<PostSpread>(`/api/posts/${encodeURIComponent(id)}/spread${min === undefined ? '' : `?min=${min}`}`),
+  /** Скільки дописів у поширенні кожного поста (від оригіналу до останнього); не більше 100 id за раз */
+  spreadSizes: (ids: string[], min?: number) =>
+    call<{ sizes: Record<string, number> }>(`/api/spread/sizes?ids=${encodeURIComponent(ids.join(','))}${min === undefined ? '' : `&min=${min}`}`),
   dashboards: () => call<DashboardLists>('/api/dashboards'),
   dashboard: (id: string) => call<Dashboard>(`/api/dashboards/${encodeURIComponent(id)}`),
   createDashboard: (d: DashboardInput) => call<Dashboard>('/api/dashboards', { method: 'POST', body: JSON.stringify(d) }),

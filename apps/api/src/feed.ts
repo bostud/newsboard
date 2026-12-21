@@ -1,7 +1,10 @@
 // Читання стрічки (в API): споріднені пости і графи — зі збережених воркером зв’язків,
 // нові пости для лайв-стріму — з каналу подій. Індексу в пам’яті API не тримає, тож пам’ять
 // і час відповіді не залежать від кількості постів у вікні.
-import { classify, DEFAULT_THRESHOLDS, type Post, type PostGraph, type PostLink, type ReactionThresholds, type RelatedPost } from '@news/core';
+import {
+  classify, DEFAULT_THRESHOLDS, ORIGINAL_MAX_SCORE, spreadTree, STORY_MIN_SCORE, traceOrigin,
+  type OriginStep, type OriginTrace, type Post, type PostGraph, type PostLink, type PostSpread, type ReactionThresholds, type RelatedPost,
+} from '@news/core';
 import type { Repo } from './repo';
 import type { PostBus } from './bus';
 
@@ -15,8 +18,19 @@ export interface FeedOptions {
   /** Скільки споріднених на пост повертати (і брати на кожному кроці обходу графа) */
   limit?: number;
   thresholds?: ReactionThresholds;
+  /** Скільки тримати пораховане поширення поста, мс (розміри для стрічки запитують пачками й часто) */
+  spreadCacheMs?: number;
   log?: Pick<Console, 'warn'>;
 }
+
+/** Поріг тієї самої історії і межі обходу графа навколо поста */
+export interface SpreadQuery { storyScore?: number; depth?: number; maxNodes?: number }
+
+/** Скільки разів продовжувати пошук оригіналу від найранішого знайденого: обхід графа має обмежену глибину */
+const ORIGIN_ROUNDS = 3;
+/** Скільки поширень рахувати паралельно для розмірів */
+const SPREAD_CONCURRENCY = 4;
+const SPREAD_CACHE_MAX = 2000;
 
 interface GraphQuery { providerIds?: string[] | null; sameProvider?: boolean; minScore?: number }
 
@@ -28,12 +42,15 @@ export class FeedService {
   private limit: number;
   private thresholds: ReactionThresholds;
   private listeners = new Set<Listener>();
+  private spreadCacheMs: number;
+  private spreadCache = new Map<string, { at: number; value: Promise<PostSpread> }>();
 
   constructor(private repo: Repo, bus: PostBus, o: FeedOptions = {}) {
     this.windowHours = o.windowHours ?? 48;
     this.minScore = o.minScore ?? 0.18;
     this.limit = o.limit ?? 30;
     this.thresholds = o.thresholds ?? DEFAULT_THRESHOLDS;
+    this.spreadCacheMs = o.spreadCacheMs ?? 30_000;
     const log = o.log ?? console;
     bus.subscribe(ids => {
       if (!this.listeners.size) return;
@@ -95,5 +112,86 @@ export class FeedService {
     }
     const posts = [...seen.values()].sort(newestFirst);
     return { posts, links: await this.links(posts, { sameProvider, minScore }) };
+  }
+
+  /**
+   * Оригінал поста: крок за кроком до найсхожішого ранішого допису тієї самої історії (зв’язками від storyScore);
+   * пост без жодного зв’язку від ORIGINAL_MAX_SCORE — оригінал без схожих.
+   */
+  async origin(post: Post, { storyScore = STORY_MIN_SCORE, depth = 2, maxNodes = 150 }: SpreadQuery = {}): Promise<OriginTrace> {
+    const opts = { storyScore };
+    const around = (p: Post) => this.neighborhood(p, { depth, maxNodes, sameProvider: true, minScore: ORIGINAL_MAX_SCORE });
+    const g = await around(post);
+    const first = traceOrigin(g.posts, g.links, post.id, opts)!;
+    if (first.kind !== 'copy') return first;
+    const path: OriginStep[] = [...first.path];
+    for (let i = 1; i < ORIGIN_ROUNDS; i++) {
+      const from = path[path.length - 1].post;
+      const next = await around(from).then(d => traceOrigin(d.posts, d.links, from.id, opts));
+      if (next?.kind !== 'copy') break;
+      path.push(...next.path);
+    }
+    return { kind: 'copy', origin: path[path.length - 1].post, path };
+  }
+
+  /**
+   * Поширення історії поста: від оригіналу (за тим самим порогом) у порядку публікації — графи навколо
+   * оригіналу й поста і ланцюжок між ними, щоб пост гарантовано потрапив у дерево.
+   */
+  async spread(post: Post, q: SpreadQuery = {}): Promise<PostSpread> {
+    const { storyScore = STORY_MIN_SCORE, depth = 2, maxNodes = 150 } = q;
+    const trace = await this.origin(post, q);
+    const root = trace.kind === 'copy' ? trace.origin : post;
+    const graphs = await Promise.all([...new Map([[root.id, root], [post.id, post]]).values()]
+      .map(p => this.neighborhood(p, { depth, maxNodes, sameProvider: true, minScore: storyScore })));
+    const posts = new Map<string, Post>();
+    const links = new Map<string, PostLink>();
+    const addLink = (l: PostLink) => {
+      const key = l.source < l.target ? `${l.source}|${l.target}` : `${l.target}|${l.source}`;
+      if ((links.get(key)?.score ?? -1) < l.score) links.set(key, l);
+    };
+    for (const g of graphs) {
+      for (const p of g.posts) posts.set(p.id, p);
+      g.links.forEach(addLink);
+    }
+    if (trace.kind === 'copy') {
+      let prev = post.id;
+      for (const s of trace.path) {
+        posts.set(s.post.id, s.post);
+        addLink({ source: s.post.id, target: prev, score: s.score, reaction: 'similar' });
+        prev = s.post.id;
+      }
+    }
+    return { rootId: root.id, selectedId: post.id, nodes: spreadTree([...posts.values()], [...links.values()], root.id, { storyScore }) };
+  }
+
+  /** spread з коротким кешем: стрічка запитує розміри пачками, а вкладка «Поширення» оновлюється періодично. */
+  cachedSpread(post: Post, q: SpreadQuery = {}): Promise<PostSpread> {
+    const key = `${post.id}|${q.storyScore ?? STORY_MIN_SCORE}|${q.depth ?? 2}|${q.maxNodes ?? 150}`;
+    const now = Date.now();
+    const hit = this.spreadCache.get(key);
+    if (hit && now - hit.at < this.spreadCacheMs) return hit.value;
+    if (this.spreadCache.size >= SPREAD_CACHE_MAX) {
+      for (const [k, v] of this.spreadCache) if (now - v.at >= this.spreadCacheMs) this.spreadCache.delete(k);
+      if (this.spreadCache.size >= SPREAD_CACHE_MAX) this.spreadCache.clear();
+    }
+    const value = this.spread(post, q);
+    this.spreadCache.set(key, { at: now, value });
+    value.catch(() => this.spreadCache.delete(key));
+    return value;
+  }
+
+  /** Скільки дописів у поширенні кожного поста — від оригіналу до останнього (як у вкладці «Поширення»). */
+  async spreadSizes(posts: Post[], q: SpreadQuery = {}): Promise<Record<string, number>> {
+    const out: Record<string, number> = {};
+    let next = 0;
+    const worker = async () => {
+      while (next < posts.length) {
+        const p = posts[next++];
+        out[p.id] = (await this.cachedSpread(p, q)).nodes.length;
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(SPREAD_CONCURRENCY, posts.length) }, worker));
+    return out;
   }
 }

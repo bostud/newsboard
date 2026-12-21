@@ -47,6 +47,9 @@ describe('parseFeed', () => {
 describe('текстові допоміжні', () => {
   it('stripHtml і guessLang', () => {
     expect(stripHtml('<p>A&amp;B&#39;s &amp;lt;tag&amp;gt;</p>')).toBe("A&B's &lt;tag&gt;");
+    // шістнадцяткові й іменовані сутності (так кодує текст стрічка НВ); &#xA0; — нерозривний пробіл
+    expect(stripHtml('&#x423;&#xA0;&#x41A;&#x440;&#x435;&#x43C;&#x43B;&#x456; &laquo;&#x442;&#x435;&#x441;&#x442;&raquo; &mdash; &#X49;&#99;')).toBe('У Кремлі «тест» — Ic');
+    expect(stripHtml('a &#x110000; b')).toBe('a b');
     expect(guessLang('Привіт, світ', 'en')).toBe('uk');
     expect(guessLang('Hello world', 'uk')).toBe('en');
   });
