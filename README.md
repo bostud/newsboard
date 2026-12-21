@@ -62,7 +62,7 @@ npm run dev:web
 - **API** читає справжнє оточення, потім `apps/api/.env`, потім кореневий `.env`. Перше знайдене значення перемагає. Некоректне значення (наприклад, `POLL_MINUTES=abc`) замінюється типовим із попередженням у лозі.
 - **Веб** читає `NEXT_PUBLIC_*` під час `next build`, тож після їх зміни потрібна повторна збірка. Порт задається змінною `PORT` під час запуску.
 - **Docker Compose** бере значення з `.env` поруч із `docker-compose.yml`. Порти можна змінити через `DB_PORT`, `API_PORT` і `WEB_PORT`.
-- **VPS** використовує `deploy/compose.yaml` за спільним Traefik, а налаштування бере з Infisical. Розгортання описано в [docs/deployment.md](docs/deployment.md).
+- **VPS** використовує `deploy/compose.yaml` за спільним Traefik, а налаштування бере із секрету `newsboard-env` у Google Secret Manager. Веб там ходить до API на тому самому домені (`NEXT_PUBLIC_API_URL` порожній). Розгортання: [docs/deployment.md](docs/deployment.md), перше розгортання: [docs/first-deploy.md](docs/first-deploy.md), рішення: [docs/adr/](docs/adr/).
 
 | Група | Змінні |
 | --- | --- |

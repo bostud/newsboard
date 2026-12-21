@@ -1,7 +1,8 @@
-# Портал на VPS: /opt/apps/newsboard/compose.yaml. Розгортає bostud/deploys
+# Портал на VPS: /opt/apps/newsboard/compose.yaml. Розгортає bostud/deploys@v2
 # (.github/workflows/deploy.yml → /opt/deploys/bin/deploy-app), docs/deployment.md.
-# .env рендериться з Infisical (проєкт newsboard, середовище prod) при кожному
+# .env рендериться із секрету newsboard-env (Google Secret Manager) при кожному
 # розгортанні; IMAGE_REGISTRY і IMAGE_TAG задає deploy-app.
+# Сервер спільний з іншими застосунками, тож кожен довгоживучий сервіс має mem_limit.
 # Спільний Traefik маршрутизує за labels: /api/ → api, решта → web. Порти на
 # хост не публікуються, db не входить у мережу proxy.
 name: newsboard
@@ -36,6 +37,7 @@ services:
       timeout: 3s
       retries: 10
     stop_grace_period: 30s
+    mem_limit: 512m
     restart: unless-stopped
     logging: *logging
 
@@ -69,12 +71,16 @@ services:
       traefik.http.routers.newsboard-api.rule: Host(`${APP_DOMAIN:?}`) && PathPrefix(`/api/`)
       traefik.http.routers.newsboard-api.tls: "true"
       traefik.http.services.newsboard-api.loadbalancer.server.port: "4000"
+      # Без middleware buffering: він буферизує відповідь і зупинив би лайв-стрім /api/stream.
+    mem_limit: 384m
     restart: unless-stopped
 
-  # Збір RSS і підрахунок зв’язків; рівно одна копія.
+  # Збір RSS і підрахунок зв’язків; рівно одна копія. Індекс спорідненості
+  # живе в пам'яті (~3 КБ на пост вікна), тож ліміт більший, ніж в api.
   worker:
     <<: *api
     command: ["npx", "tsx", "src/worker.ts"]
+    mem_limit: 768m
     restart: unless-stopped
 
   web:
@@ -92,6 +98,7 @@ services:
       traefik.http.routers.newsboard-web.rule: Host(`${APP_DOMAIN:?}`)
       traefik.http.routers.newsboard-web.tls: "true"
       traefik.http.services.newsboard-web.loadbalancer.server.port: "3000"
+    mem_limit: 256m
     restart: unless-stopped
     logging: *logging
 

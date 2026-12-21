@@ -7,8 +7,10 @@ COPY apps/web/package.json apps/web/
 RUN npm ci --workspace @news/web --include-workspace-root
 COPY packages/core packages/core
 COPY apps/web apps/web
-# Порожні значення = типові з apps/web/lib/config.ts
-ARG NEXT_PUBLIC_API_URL=http://localhost:4000
+# Порожні значення = типові з apps/web/lib/config.ts. Виняток — NEXT_PUBLIC_API_URL:
+# порожній означає той самий origin (/api/...), як на VPS; docker-compose.yml
+# локально передає http://localhost:4000.
+ARG NEXT_PUBLIC_API_URL=
 ARG NEXT_PUBLIC_POSTS_LIMIT=
 ARG NEXT_PUBLIC_COLUMN_POSTS_LIMIT=
 ARG NEXT_PUBLIC_RELATED_REFRESH_SECONDS=

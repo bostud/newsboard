@@ -13,7 +13,8 @@ function center(raw: string | undefined): [number, number] {
 }
 
 export const clientConfig = {
-  apiUrl: (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000').replace(/\/$/, ''),
+  /** Адреса API. Порожній рядок — той самий origin (/api/...), як на VPS за Traefik; не задано — локальний API */
+  apiUrl: (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000').replace(/\/$/, ''),
   postsLimit: num(process.env.NEXT_PUBLIC_POSTS_LIMIT, 300),
   relatedRefreshMs: num(process.env.NEXT_PUBLIC_RELATED_REFRESH_SECONDS, 30) * 1000,
   columnPostsLimit: num(process.env.NEXT_PUBLIC_COLUMN_POSTS_LIMIT, 40),
