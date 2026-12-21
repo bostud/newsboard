@@ -28,7 +28,13 @@ export interface ProviderStatus {
   nextRun: string | null; failures: number;
 }
 export interface LinkQuery { minScore: number; sameProvider: boolean }
-export interface NeighbourQuery extends LinkQuery { providerIds?: string[] | null; limit: number }
+/** Період публікації (ISO, межі включно); null — без межі */
+export interface Period { since?: string | null; until?: string | null }
+export interface NeighbourQuery extends LinkQuery, Period { providerIds?: string[] | null; limit: number }
+/** Близькість джерел: зв’язки між дописами різних джерел, обидва опубліковані за період */
+export interface AffinityQuery { providerIds: string[] | null; since: string; until: string; minScore: number }
+/** Пара джерел (a < b): скільки зв’язків, скільки дописів кожного пов’язано, хто раніше, середнє відставання */
+export interface PairRow { a: string; b: string; links: number; aLinked: number; bLinked: number; score: number; aFirst: number; lagMinutes: number }
 /** Споріднений пост для одного з запитаних постів (center) */
 export interface Neighbour { center: string; post: Post; score: number }
 
@@ -51,6 +57,8 @@ export interface Repo {
   neighbours(ids: string[], q: NeighbourQuery): Promise<Neighbour[]>;
   /** Зв’язки між постами набору. */
   linksAmong(ids: string[], q: LinkQuery): Promise<ScoredLink[]>;
+  /** Кількість дописів кожного джерела за період і зведення зв’язків між парами джерел. */
+  providerAffinity(q: AffinityQuery): Promise<{ posts: Record<string, number>; pairs: PairRow[] }>;
 
   providerStatus(): Promise<Record<string, ProviderStatus>>;
   saveProviderStatus(id: string, s: ProviderStatus): Promise<void>;
@@ -163,7 +171,7 @@ export class PgRepo implements Repo {
     return new Set<string>(rows.map(r => r.id));
   }
 
-  async neighbours(ids: string[], { minScore, sameProvider, providerIds = null, limit }: NeighbourQuery) {
+  async neighbours(ids: string[], { minScore, sameProvider, providerIds = null, limit, since = null, until = null }: NeighbourQuery) {
     if (!ids.length) return [];
     const { rows } = await this.pool.query(
       `WITH l AS (
@@ -174,9 +182,10 @@ export class PgRepo implements Repo {
          SELECT l.center, l.score, ${P_COLS}, row_number() OVER (PARTITION BY l.center ORDER BY l.score DESC, p.id) AS rn
          FROM l JOIN posts p ON p.id = l.other
          WHERE ($3 OR NOT l.same_provider) AND ($4::text[] IS NULL OR p.provider_id = ANY($4))
+           AND ($6::timestamptz IS NULL OR p.published_at >= $6) AND ($7::timestamptz IS NULL OR p.published_at <= $7)
        )
        SELECT * FROM r WHERE rn <= $5 ORDER BY center, rn`,
-      [ids, minScore, sameProvider, providerIds, limit]);
+      [ids, minScore, sameProvider, providerIds, limit, since, until]);
     return rows.map(r => ({ center: r.center, post: toPost(r), score: r.score }));
   }
 
@@ -187,6 +196,38 @@ export class PgRepo implements Repo {
        WHERE source = ANY($1) AND target = ANY($1) AND score >= $2 AND ($3 OR NOT same_provider)`,
       [ids, minScore, sameProvider]);
     return rows.map(toLink);
+  }
+
+  async providerAffinity({ providerIds, since, until, minScore }: AffinityQuery) {
+    const period = `published_at >= $1 AND published_at <= $2 AND ($3::text[] IS NULL OR provider_id = ANY($3))`;
+    const [counts, pairs] = await Promise.all([
+      this.pool.query(`SELECT provider_id, count(*)::int AS n FROM posts WHERE ${period} GROUP BY provider_id`, [since, until, providerIds]),
+      // source зв’язку — раніший допис; пару нормалізуємо так, щоб a < b
+      this.pool.query(
+        `WITH p AS (SELECT id, provider_id, published_at FROM posts WHERE ${period}),
+         e AS (
+           SELECT l.score, ps.provider_id AS sp, pt.provider_id AS tp, ps.id AS sid, pt.id AS tid,
+                  extract(epoch FROM pt.published_at - ps.published_at) AS lag
+           FROM post_links l JOIN p ps ON ps.id = l.source JOIN p pt ON pt.id = l.target
+           WHERE l.score >= $4 AND ps.provider_id <> pt.provider_id
+         ),
+         n AS (
+           SELECT score, lag, LEAST(sp, tp) AS a, GREATEST(sp, tp) AS b,
+                  CASE WHEN sp < tp THEN sid ELSE tid END AS aid, CASE WHEN sp < tp THEN tid ELSE sid END AS bid,
+                  CASE WHEN sp < tp THEN lag >= 0 ELSE lag <= 0 END AS a_first
+           FROM e
+         )
+         SELECT a, b, count(*)::int AS links, count(DISTINCT aid)::int AS a_linked, count(DISTINCT bid)::int AS b_linked,
+                avg(score)::float8 AS score, sum(a_first::int)::int AS a_first, (avg(abs(lag)) / 60)::float8 AS lag_minutes
+         FROM n GROUP BY a, b ORDER BY a, b`,
+        [since, until, providerIds, minScore]),
+    ]);
+    return {
+      posts: Object.fromEntries(counts.rows.map(r => [r.provider_id, r.n])),
+      pairs: pairs.rows.map(r => ({
+        a: r.a, b: r.b, links: r.links, aLinked: r.a_linked, bLinked: r.b_linked, score: r.score, aFirst: r.a_first, lagMinutes: r.lag_minutes,
+      })),
+    };
   }
 
   async providerStatus() {
@@ -300,14 +341,15 @@ export class MemoryRepo implements Repo {
     return new Set([...this.posts.values()].filter(p => p.publishedAt >= iso && !this.linked.has(p.id)).map(p => p.id));
   }
 
-  async neighbours(ids: string[], { minScore, sameProvider, providerIds = null, limit }: NeighbourQuery) {
+  async neighbours(ids: string[], { minScore, sameProvider, providerIds = null, limit, since = null, until = null }: NeighbourQuery) {
     const want = new Set(ids);
+    const inPeriod = (p: Post) => (!since || Date.parse(p.publishedAt) >= Date.parse(since)) && (!until || Date.parse(p.publishedAt) <= Date.parse(until));
     const by = new Map<string, { score: number; post: Post }[]>();
     for (const l of this.links.values()) {
       if (l.score < minScore || (!sameProvider && l.sameProvider)) continue;
       for (const [center, other] of [[l.source, l.target], [l.target, l.source]]) {
         const post = this.posts.get(other);
-        if (!want.has(center) || !post || (providerIds && !providerIds.includes(post.providerId))) continue;
+        if (!want.has(center) || !post || (providerIds && !providerIds.includes(post.providerId)) || !inPeriod(post)) continue;
         by.set(center, [...(by.get(center) ?? []), { score: l.score, post }]);
       }
     }
@@ -317,6 +359,36 @@ export class MemoryRepo implements Repo {
   async linksAmong(ids: string[], { minScore, sameProvider }: LinkQuery) {
     const want = new Set(ids);
     return [...this.links.values()].filter(l => want.has(l.source) && want.has(l.target) && l.score >= minScore && (sameProvider || !l.sameProvider));
+  }
+
+  async providerAffinity({ providerIds, since, until, minScore }: AffinityQuery) {
+    const [t0, t1] = [Date.parse(since), Date.parse(until)];
+    const inPeriod = (p: Post | undefined): p is Post => !!p && (!providerIds || providerIds.includes(p.providerId))
+      && Date.parse(p.publishedAt) >= t0 && Date.parse(p.publishedAt) <= t1;
+    const posts: Record<string, number> = {};
+    for (const p of this.posts.values()) if (inPeriod(p)) posts[p.providerId] = (posts[p.providerId] ?? 0) + 1;
+    const acc = new Map<string, { row: PairRow; aIds: Set<string>; bIds: Set<string>; scoreSum: number; lagSum: number }>();
+    for (const l of this.links.values()) {
+      const s = this.posts.get(l.source), t = this.posts.get(l.target);
+      if (l.score < minScore || !inPeriod(s) || !inPeriod(t) || s.providerId === t.providerId) continue;
+      const [ap, bp] = s.providerId < t.providerId ? [s, t] : [t, s];
+      const lag = Date.parse(bp.publishedAt) - Date.parse(ap.publishedAt);
+      const key = `${ap.providerId}|${bp.providerId}`;
+      const cur = acc.get(key) ?? {
+        row: { a: ap.providerId, b: bp.providerId, links: 0, aLinked: 0, bLinked: 0, score: 0, aFirst: 0, lagMinutes: 0 },
+        aIds: new Set<string>(), bIds: new Set<string>(), scoreSum: 0, lagSum: 0,
+      };
+      cur.row.links++;
+      cur.aIds.add(ap.id); cur.bIds.add(bp.id);
+      cur.scoreSum += l.score; cur.lagSum += Math.abs(lag) / 60_000;
+      if (lag >= 0) cur.row.aFirst++;
+      acc.set(key, cur);
+    }
+    const pairs = [...acc.keys()].sort().map(k => {
+      const { row, aIds, bIds, scoreSum, lagSum } = acc.get(k)!;
+      return { ...row, aLinked: aIds.size, bLinked: bIds.size, score: scoreSum / row.links, lagMinutes: lagSum / row.links };
+    });
+    return { posts, pairs };
   }
 
   async providerStatus() { return { ...this.status }; }

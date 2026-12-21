@@ -3,7 +3,12 @@ import type { Post } from '@/lib/types';
 import { fmtTime, useData } from '@/lib/data';
 import { ProviderIcon } from './ProviderIcon';
 
-export function PostCard({ post, fresh, onOpen, compact }: { post: Post; fresh?: boolean; onOpen?: (id: string) => void; compact?: boolean }) {
+export function PostCard({ post, fresh, onOpen, onGraph, compact }: {
+  post: Post; fresh?: boolean; onOpen?: (id: string) => void;
+  /** Перейти на граф зв’язків допису */
+  onGraph?: (id: string) => void;
+  compact?: boolean;
+}) {
   const { byId, meta } = useData();
   const prov = byId[post.providerId];
   const places = post.locations.map(id => meta.places.find(p => p.id === id)?.name).filter(Boolean);
@@ -21,9 +26,10 @@ export function PostCard({ post, fresh, onOpen, compact }: { post: Post; fresh?:
       </div>
       <h3>{post.title}</h3>
       {!compact && summary && <p>{summary}</p>}
-      {onOpen && (
+      {(onOpen || onGraph) && (
         <div className="post-actions">
-          <button className="link">Як це поширюється →</button>
+          {onOpen && <button className="link">Як це поширюється →</button>}
+          {onGraph && <button className="link" onClick={e => { e.stopPropagation(); onGraph(post.id); }}>Граф зв’язків →</button>}
           {post.url && <a href={post.url} target="_blank" rel="noopener noreferrer">Оригінал ↗</a>}
         </div>
       )}

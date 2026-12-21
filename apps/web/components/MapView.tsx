@@ -17,7 +17,7 @@ import { clientConfig } from '@/lib/config';
 import { newestFirst } from '@/lib/graph';
 import type { Post, RelatedPost } from '@/lib/types';
 import { ProviderIcon } from './ProviderIcon';
-import { connectionsUrl } from './PostWheel';
+import { connectionsUrl } from '@/lib/graph';
 
 type Leaflet = typeof import('leaflet');
 type LatLon = [number, number];
@@ -62,6 +62,8 @@ interface Windows {
   focus: { key: string; n: number } | null;
   /** Відкрити вкладку «Поширення» для допису */
   spread?: (postId: string) => void;
+  /** Граф зв’язків допису (у дашборді); без нього — посилання на окрему сторінку */
+  graph?: (postId: string) => void;
 }
 const WindowsCtx = createContext<Windows>({ placeOf: () => undefined, detach: () => {}, setArc: () => {}, focus: null });
 
@@ -82,7 +84,7 @@ function slotOffset(n: number, width: number): XY {
 
 const sameArc = (a: Arc, b: Arc) => a.score === b.score && a.from.join() === b.from.join() && a.to.join() === b.to.join();
 
-export default function MapView({ posts, onSpread }: { posts: Post[]; onSpread?: (postId: string) => void }) {
+export default function MapView({ posts, onSpread, onGraph }: { posts: Post[]; onSpread?: (postId: string) => void; onGraph?: (postId: string) => void }) {
   const el = useRef<HTMLDivElement>(null);
   const modals = useRef<HTMLDivElement>(null);
   const map = useRef<LeafletMap | null>(null);
@@ -207,7 +209,7 @@ export default function MapView({ posts, onSpread }: { posts: Post[]; onSpread?:
 
   const place = placeId ? placeOf(placeId) : undefined;
   const placePosts = useMemo(() => (placeId ? byPlace.get(placeId) ?? [] : []), [byPlace, placeId]);
-  const ctx = useMemo<Windows>(() => ({ placeOf, detach, setArc, focus, spread: onSpread }), [placeOf, detach, setArc, focus, onSpread]);
+  const ctx = useMemo<Windows>(() => ({ placeOf, detach, setArc, focus, spread: onSpread, graph: onGraph }), [placeOf, detach, setArc, focus, onSpread, onGraph]);
 
   return (
     <>
@@ -433,12 +435,14 @@ function SpreadLink({ post }: { post: Post }) {
 
 /** «Відкрити окремо», «Поширення» і «Знайти зв’язки» для зв’язаного допису */
 function ItemActions({ post }: { post: Post }) {
-  const { detach, spread } = useContext(WindowsCtx);
+  const { detach, spread, graph } = useContext(WindowsCtx);
   return (
     <div className="mp-actions small">
       <button className="btn detach" onClick={() => detach(post)}>⧉ Відкрити окремо</button>
       {spread && <button className="link" onClick={() => spread(post.id)}>Поширення →</button>}
-      <a href={connectionsUrl(post.id)} target="_blank" rel="noopener noreferrer">Знайти зв’язки ↗</a>
+      {graph
+        ? <button className="link" onClick={() => graph(post.id)}>Граф зв’язків →</button>
+        : <a href={connectionsUrl(post.id)} target="_blank" rel="noopener noreferrer">Граф зв’язків ↗</a>}
     </div>
   );
 }

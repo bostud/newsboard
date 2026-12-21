@@ -1,6 +1,7 @@
 // Клієнт API. Імпортуємо з @news/core лише типи, щоб у браузер не потрапив серверний код.
 import type { OriginTrace } from '@news/core/origin';
 import type { PostSpread } from '@news/core/spread';
+import type { ProviderAffinity } from '@news/core/tree';
 import type { Dashboard, Post, PostGraph, Provider, ProviderStatusLike, RelatedPost } from './types';
 import { clientConfig } from './config';
 
@@ -43,10 +44,21 @@ export const api = {
     return call<Post[]>(`/api/posts?${qs}`);
   },
   related: (id: string) => call<{ post: Post; related: RelatedPost[] }>(`/api/posts/${id}/related`),
-  graph: (providers: string[], limit = clientConfig.graph.postsLimit) =>
-    call<PostGraph>(`/api/graph?providers=${encodeURIComponent(providers.join(','))}&limit=${limit}`),
-  postGraph: (id: string, minScore?: number) =>
-    call<PostGraph & { center: string }>(`/api/posts/${encodeURIComponent(id)}/graph${minScore === undefined ? '' : `?min=${minScore}`}`),
+  /** Граф навколо поста: лише дописи providers, опубліковані за [since, until] (сам пост — завжди); min — поріг схожості */
+  postGraph: (id: string, { min, providers, since, until }: { min?: number; providers?: string[]; since?: string; until?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (min !== undefined) qs.set('min', String(min));
+    if (providers) qs.set('providers', providers.join(','));
+    if (since) qs.set('since', since);
+    if (until) qs.set('until', until);
+    return call<PostGraph & { center: string }>(`/api/posts/${encodeURIComponent(id)}/graph?${qs}`);
+  },
+  /** Близькість джерел за період: зведення зв’язків між дописами кожної пари */
+  providerAffinity: (providers: string[], since: string, until: string, min?: number) => {
+    const qs = new URLSearchParams({ providers: providers.join(','), since, until });
+    if (min !== undefined) qs.set('min', String(min));
+    return call<ProviderAffinity>(`/api/graph/providers?${qs}`);
+  },
   /** min — поріг схожості тієї самої історії (типово на сервері STORY_MIN_SCORE) */
   origin: (id: string, min?: number) => call<OriginTrace>(`/api/posts/${encodeURIComponent(id)}/origin${min === undefined ? '' : `?min=${min}`}`),
   spread: (id: string, min?: number) => call<PostSpread>(`/api/posts/${encodeURIComponent(id)}/spread${min === undefined ? '' : `?min=${min}`}`),

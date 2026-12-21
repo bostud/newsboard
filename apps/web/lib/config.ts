@@ -18,14 +18,6 @@ export const clientConfig = {
   postsLimit: num(process.env.NEXT_PUBLIC_POSTS_LIMIT, 300),
   relatedRefreshMs: num(process.env.NEXT_PUBLIC_RELATED_REFRESH_SECONDS, 30) * 1000,
   columnPostsLimit: num(process.env.NEXT_PUBLIC_COLUMN_POSTS_LIMIT, 40),
-  graph: {
-    /** Скільки останніх постів брати в граф дашборда */
-    postsLimit: num(process.env.NEXT_PUBLIC_GRAPH_POSTS_LIMIT, 300),
-    /** Типовий крок оновлення кольорів вузлів, с (користувач може змінити у вигляді) */
-    tickSeconds: num(process.env.NEXT_PUBLIC_GRAPH_TICK_SECONDS, 10),
-    /** Типовий діапазон кольорової шкали графа дашборда, хв: 1, 5, 15, 30, 60 або 360 */
-    rangeMinutes: num(process.env.NEXT_PUBLIC_GRAPH_RANGE_MINUTES, 360),
-  },
   map: {
     tilesUrl: process.env.NEXT_PUBLIC_MAP_TILES_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
     attribution: process.env.NEXT_PUBLIC_MAP_ATTRIBUTION || '&copy; OpenStreetMap',
