@@ -182,3 +182,59 @@ export const REACTION_COLORS: Record<ReactionType, string> = {
 };
 /** Зв’язок двох постів одного джерела */
 export const SAME_PROVIDER_COLOR = '#2dd4bf';
+
+/** Розкладка 3D-графа: вільний простір або поверхня сфери (вузли фактично на 2D-поверхні, задня півкуля прихована). */
+export type GraphLayout = 'space' | 'sphere';
+export const LAYOUTS = ['space', 'sphere'] as const;
+
+/** Радіус сфери під n вузлів: ~30 одиниць поверхні на вузол (як довжина зв’язку), не менше 60. */
+export const sphereRadius = (n: number) => Math.max(60, 9 * Math.sqrt(n));
+
+type V3 = { x: number; y: number; z: number };
+const unit = (p: V3): V3 => {
+  const len = Math.hypot(p.x, p.y, p.z);
+  return len < 1e-9 ? { x: 0, y: 0, z: 1 } : { x: p.x / len, y: p.y / len, z: p.z / len };
+};
+
+/**
+ * Точки дуги великого кола між напрямками a і b на сфері радіуса r (segments + 1 точка, плаский масив xyz).
+ * Для майже протилежних точок дуга невизначена — тоді пряма (її сховає сфера).
+ */
+export function arcPoints(a: V3, b: V3, r: number, segments: number, out: Float32Array<ArrayBufferLike> = new Float32Array((segments + 1) * 3)) {
+  const ua = unit(a), ub = unit(b);
+  const omega = Math.acos(Math.min(1, Math.max(-1, ua.x * ub.x + ua.y * ub.y + ua.z * ub.z)));
+  const s = Math.sin(omega);
+  for (let i = 0; i <= segments; i++) {
+    const t = i / segments;
+    const [wa, wb] = s < 1e-3 ? [1 - t, t] : [Math.sin((1 - t) * omega) / s, Math.sin(t * omega) / s];
+    out[i * 3] = (wa * ua.x + wb * ub.x) * r;
+    out[i * 3 + 1] = (wa * ua.y + wb * ub.y) * r;
+    out[i * 3 + 2] = (wa * ua.z + wb * ub.z) * r;
+  }
+  return out;
+}
+
+/** Ставить вузол на сферу радіуса r і гасить радіальну складову швидкості: рух лише вздовж поверхні. */
+export function pinToSphere(n: Partial<V3> & { vx?: number; vy?: number; vz?: number }, r: number) {
+  let p = { x: n.x ?? 0, y: n.y ?? 0, z: n.z ?? 0 };
+  // вузол у центрі (новий, без позиції) — у випадковий бік
+  if (Math.hypot(p.x, p.y, p.z) < 1e-6) p = { x: Math.random() - 0.5, y: Math.random() - 0.5, z: Math.random() - 0.5 };
+  const u = unit(p);
+  n.x = u.x * r; n.y = u.y * r; n.z = u.z * r;
+  const vr = (n.vx ?? 0) * u.x + (n.vy ?? 0) * u.y + (n.vz ?? 0) * u.z;
+  n.vx = (n.vx ?? 0) - vr * u.x; n.vy = (n.vy ?? 0) - vr * u.y; n.vz = (n.vz ?? 0) - vr * u.z;
+}
+
+/**
+ * Чи видно з камери cam точку p над кулею радіуса r (центр у початку координат), піднявши її ще на slack
+ * (радіус вузла — щоб врахувати край вузла, що визирає з-за обрію). Точка на висоті h видна, якщо кут між нею
+ * і камерою (від центру) не більший за acos(r/|cam|) + acos(r/h).
+ */
+export function facesCamera(p: V3, cam: V3, r: number, slack = 0) {
+  const dist = Math.hypot(cam.x, cam.y, cam.z);
+  if (dist <= r) return true;
+  const h = Math.hypot(p.x, p.y, p.z) + slack;
+  const u = unit(p), c = unit(cam);
+  const angle = Math.acos(Math.min(1, Math.max(-1, u.x * c.x + u.y * c.y + u.z * c.z)));
+  return angle <= Math.acos(r / dist) + (h > r ? Math.acos(r / h) : 0);
+}

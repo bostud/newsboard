@@ -4,3 +4,4 @@ export * from './text';
 export * from './locations';
 export * from './rss';
 export * from './relatedness';
+export * from './origin';

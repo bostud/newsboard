@@ -20,6 +20,46 @@ export function tokens(s: string): string[] {
     .map(stem);
 }
 
+/** Слова тексту, що потрапляють у схожість: основа → як слово вперше написано в тексті і скільки разів трапилось. */
+function termForms(s: string): Map<string, { word: string; count: number }> {
+  const out = new Map<string, { word: string; count: number }>();
+  for (const w of s.normalize('NFC').match(/[\p{L}\p{N}]+/gu) ?? []) {
+    const lw = w.toLowerCase();
+    if (lw.length <= 2 || STOP.has(lw)) continue;
+    const t = stem(lw);
+    const cur = out.get(t);
+    if (cur) cur.count++; else out.set(t, { word: w, count: 1 });
+  }
+  return out;
+}
+
+export interface SharedTerm {
+  /** Основа слова, як її порівнює схожість */
+  stem: string;
+  /** Форма в першому пості */
+  word: string;
+  /** Форма в другому пості */
+  other: string;
+}
+
+/**
+ * Спільні слова двох постів, за якими рахується їхня схожість (ті самі основи, що й у tokens).
+ * Першими — слова, що є в обох заголовках (заголовок важить удвічі більше), далі — частіші.
+ */
+export function sharedTerms(a: { title: string; summary: string }, b: { title: string; summary: string }, limit = Infinity): SharedTerm[] {
+  const weight = (p: { title: string; summary: string }) => {
+    const title = termForms(p.title), all = termForms(`${p.title} ${p.summary}`);
+    return new Map([...all].map(([t, f]) => [t, { word: f.word, w: f.count + (title.get(t)?.count ?? 0) }]));
+  };
+  const wa = weight(a), wb = weight(b);
+  return [...wa]
+    .filter(([t]) => wb.has(t))
+    .map(([t, f], i) => ({ stem: t, word: f.word, other: wb.get(t)!.word, w: f.w * wb.get(t)!.w, i }))
+    .sort((x, y) => y.w - x.w || x.i - y.i)
+    .slice(0, limit)
+    .map(({ stem, word, other }) => ({ stem, word, other }));
+}
+
 export function numbers(s: string): Set<string> {
   return new Set((s.match(/\d+(?:[.,]\d+)?/g) ?? []).map(n => n.replace(',', '.')));
 }

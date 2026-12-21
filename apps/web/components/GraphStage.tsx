@@ -2,11 +2,11 @@
 // Сцена графа: 3D-граф + «колесо» постів обраного вузла.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useData } from '@/lib/data';
-import { caption, fmtAge, fmtDelta, timeColor, type GModel, type GNode, type Palette } from '@/lib/graph';
+import { caption, fmtAge, fmtDelta, timeColor, type GModel, type GNode, type GraphLayout, type Palette } from '@/lib/graph';
 import Graph3D from './Graph3D';
 import { PostWheel } from './PostWheel';
 
-export default function GraphStage({ model, now, palette, rangeMs, refTime = null, fitKey, empty, labelPosts = false }: {
+export default function GraphStage({ model, now, palette, rangeMs, refTime = null, fitKey, empty, labelPosts = false, layout = 'space' }: {
   model: GModel;
   now: number;
   palette: Palette;
@@ -21,10 +21,12 @@ export default function GraphStage({ model, now, palette, rangeMs, refTime = nul
   empty: string;
   /** Підписувати всі вузли-пости (для невеликих графів); вузли-джерела й центральний пост підписані завжди */
   labelPosts?: boolean;
+  /** Простір або сфера; інша розкладка — новий екземпляр графа */
+  layout?: GraphLayout;
 }) {
   const { byId } = useData();
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  useEffect(() => setSelectedId(null), [fitKey]);
+  useEffect(() => setSelectedId(null), [fitKey, layout]);
 
   const nameOf = useCallback((providerId: string) => byId[providerId]?.name ?? providerId, [byId]);
   const diffOf = useCallback((n: GNode) => (refTime === null ? now - Date.parse(n.latest) : Date.parse(n.latest) - refTime), [now, refTime]);
@@ -50,7 +52,7 @@ export default function GraphStage({ model, now, palette, rangeMs, refTime = nul
 
   return (
     <div className="graph-wrap">
-      <Graph3D model={model} colorOf={colorOf} colorKey={`${now}|${palette}|${rangeMs}|${refTime}`} tipOf={tipOf} labelOf={labelOf}
+      <Graph3D key={layout} layout={layout} model={model} colorOf={colorOf} colorKey={`${now}|${palette}|${rangeMs}|${refTime}`} tipOf={tipOf} labelOf={labelOf}
         selectedId={selectedId} onSelect={onSelect} fitKey={fitKey} />
       {model.nodes.length === 0 && <p className="graph-empty muted">{empty}</p>}
       <div className="graph-stats small">{model.nodes.length} вузлів · {model.links.length} зв’язків</div>

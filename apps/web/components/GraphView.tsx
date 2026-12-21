@@ -60,7 +60,7 @@ export default function GraphView({ providers, livePosts }: { providers: string[
       {error && <p className="err">Не вдалося завантажити граф.</p>}
       {!data && !error && <p className="muted">Будую граф…</p>}
       {data && (
-        <GraphStage model={model} now={now} palette={prefs.palette} rangeMs={prefs.rangeMs} fitKey={`${mode}|${providersKey}|${hideIsolated}`}
+        <GraphStage layout={prefs.layout} model={model} now={now} palette={prefs.palette} rangeMs={prefs.rangeMs} fitKey={`${mode}|${providersKey}|${hideIsolated}`}
           empty={mode === 'posts' && hideIsolated ? 'Поки немає споріднених постів між джерелами цього дашборда.' : 'Поки немає постів.'} />
       )}
       <p className="muted small">
