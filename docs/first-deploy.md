@@ -60,8 +60,103 @@ sudo install -d -o deploy -g deploy /opt/apps/newsboard
 ```
 
 - [ ] Якщо 80/443 тримає `docker-proxy` (Traefik), переходьте до кроку 4.
-- [ ] Якщо 80/443 досі тримає **nginx** (міст із zapys `first-deploy.md` §6), додайте такий самий міст для `news.example.com`: `sudo certbot certonly --nginx -d news.example.com` і server-блок за зразком zapys. У блоці 443 обов'язково додайте `proxy_buffering off;` і `proxy_read_timeout 1h;`, інакше nginx буферизує лайв-стрім `/api/stream`. Міст прибирається разом із мостом zapys, коли Traefik перейде на 80/443.
+- [ ] Якщо 80/443 досі тримає **nginx**, а Traefik слухає на тимчасових 8000/8443, потрібен міст (§3.1).
 - [ ] Пам'ять: newsboard додає Postgres, api, воркер і Next.js, разом приблизно 0,6–1 ГБ. Якщо вільної пам'яті менше, спершу збільште droplet або swap.
+
+### 3.1 Міст nginx → Traefik (лише якщо 80/443 тримає nginx)
+
+Такий самий міст, як у zapys (`zapys/docs/first-deploy.md` §6). nginx приймає `news.example.com` на 80/443 і передає запити Traefik на `127.0.0.1:8000`/`8443`. Traefik отримує власний сертифікат через пересланий HTTP-01 challenge, тож коли він перейде на 80/443, міст просто видаляється.
+
+Порти Traefik — `HTTP_PORT`/`HTTPS_PORT` із секрету `traefik-env`. Перевірити, що він справді там слухає:
+```bash
+sudo ss -tlnp '( sport = :8000 or sport = :8443 )'     # docker-proxy на обох
+```
+
+**1. Сертифікат для nginx.** DNS (крок 2) уже має вказувати на VPS, бо certbot перевіряє домен через HTTP-01:
+```bash
+sudo certbot certonly --nginx -d news.example.com
+```
+
+**2. Server-блок** `/etc/nginx/sites-available/newsboard.conf`:
+```nginx
+# Temporary: until Traefik owns 80/443 (bostud/deploys docs/rollout.md §6).
+server {
+    listen 80;
+    listen [::]:80;
+    server_name news.example.com;
+
+    # Traefik's own Let's Encrypt challenge.
+    location /.well-known/acme-challenge/ {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+    }
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name news.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/news.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/news.example.com/privkey.pem;
+
+    # API приймає лише JSON дашбордів.
+    client_max_body_size 1m;
+
+    # Спільне для обох location: TLS до Traefik з SNI домену, щоб він вибрав
+    # маршрут newsboard і віддав власний сертифікат.
+    proxy_ssl_server_name on;
+    proxy_ssl_name $host;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto https;
+
+    # Лайв-стрім (SSE): одне довге з'єднання на вкладку.
+    location /api/stream {
+        proxy_pass https://127.0.0.1:8443;
+        # API і так шле X-Accel-Buffering: no; тут явно, якщо заголовок загубиться.
+        proxy_buffering off;
+        proxy_cache off;
+        # Keep-alive до Traefik замість Connection: close.
+        proxy_set_header Connection '';
+        # API шле ping кожні SSE_PING_SECONDS (типово 25 с), тож 75 с вистачає.
+        # Якщо збільшите SSE_PING_SECONDS, тримайте таймаут більшим за нього.
+        proxy_read_timeout 75s;
+    }
+
+    location / {
+        proxy_pass https://127.0.0.1:8443;
+        proxy_read_timeout 60s;
+    }
+}
+```
+
+На nginx до 1.25 рядок `http2 on;` не підтримується. Тоді приберіть його й пишіть `listen 443 ssl http2;` (`nginx -v` покаже версію).
+
+**3. Увімкнути:**
+```bash
+sudo ln -s /etc/nginx/sites-available/newsboard.conf /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+**4. Перевірити до розгортання:**
+```bash
+curl -sI https://news.example.com | head -1            # HTTP/2 404: це Traefik, маршруту newsboard ще немає
+curl -sI http://news.example.com | grep -i location    # редирект на https
+```
+Сертифікат на цьому етапі від certbot. Після розгортання (крок 8) `curl -N 'https://news.example.com/api/stream?providers=<id>'` має показувати рядки `: ping` кожні ~25 с, а не пачкою й не обриватися.
+
+**5. Прибрати**, коли Traefik перейде на 80/443 (`bostud/deploys` docs/rollout.md §6), разом із мостом zapys:
+```bash
+sudo rm /etc/nginx/sites-enabled/newsboard.conf /etc/nginx/sites-available/newsboard.conf
+sudo certbot delete --cert-name news.example.com
+sudo nginx -t && sudo systemctl reload nginx
+```
 
 ## 4. Google Cloud (project `vps-deploy-do`)
 
@@ -72,10 +167,10 @@ sudo install -d -o deploy -g deploy /opt/apps/newsboard
 ```bash
 umask 077; f=$(mktemp)
 cat > "$f" <<EOF
-APP_DOMAIN='news.example.com'
+APP_DOMAIN='news.podiya.space'
 POSTGRES_USER='news'
 POSTGRES_DB='news'
-POSTGRES_PASSWORD='$(openssl rand -hex 32)'
+POSTGRES_PASSWORD='1c69d0aede1c4e6c426fddc0fb559628525838371340a2bec4ba0238c27df0db'
 DATA_VOLUMES='newsboard-pgdata'
 DB_SERVICES='db'
 LOG_LEVEL='info'
