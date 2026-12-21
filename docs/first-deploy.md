@@ -107,23 +107,28 @@ server {
     # API приймає лише JSON дашбордів.
     client_max_body_size 1m;
 
-    # Спільне для обох location: TLS до Traefik з SNI домену, щоб він вибрав
-    # маршрут newsboard і віддав власний сертифікат.
+    # TLS до Traefik з SNI домену, щоб він віддав власний сертифікат.
+    # proxy_ssl_* успадковуються в location незалежно від proxy_set_header.
     proxy_ssl_server_name on;
     proxy_ssl_name $host;
     proxy_http_version 1.1;
-    proxy_set_header Host $host;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto https;
+
+    # proxy_set_header — у КОЖНОМУ location: nginx успадковує їх із server лише
+    # тоді, коли location не задає жодного власного. Без Host Traefik отримує
+    # Host: 127.0.0.1:8443, не знаходить маршруту newsboard і відповідає
+    # "404 page not found".
 
     # Лайв-стрім (SSE): одне довге з'єднання на вкладку.
     location /api/stream {
         proxy_pass https://127.0.0.1:8443;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        # Keep-alive до Traefik замість Connection: close.
+        proxy_set_header Connection '';
         # API і так шле X-Accel-Buffering: no; тут явно, якщо заголовок загубиться.
         proxy_buffering off;
         proxy_cache off;
-        # Keep-alive до Traefik замість Connection: close.
-        proxy_set_header Connection '';
         # API шле ping кожні SSE_PING_SECONDS (типово 25 с), тож 75 с вистачає.
         # Якщо збільшите SSE_PING_SECONDS, тримайте таймаут більшим за нього.
         proxy_read_timeout 75s;
@@ -131,6 +136,9 @@ server {
 
     location / {
         proxy_pass https://127.0.0.1:8443;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
         proxy_read_timeout 60s;
     }
 }
@@ -149,7 +157,7 @@ sudo nginx -t && sudo systemctl reload nginx
 curl -sI https://news.example.com | head -1            # HTTP/2 404: це Traefik, маршруту newsboard ще немає
 curl -sI http://news.example.com | grep -i location    # редирект на https
 ```
-Сертифікат на цьому етапі від certbot. Після розгортання (крок 8) `curl -N 'https://news.example.com/api/stream?providers=<id>'` має показувати рядки `: ping` кожні ~25 с, а не пачкою й не обриватися.
+Сертифікат на цьому етапі від certbot. Після розгортання (крок 8) `curl -N 'https://news.example.com/api/stream?providers=<id>'` має показувати рядки `: ping` кожні ~25 с, а не пачкою й не обриватися. Якщо `/api/health` дає `200`, а `/api/stream` — `404 page not found` (текст, не JSON), до Traefik не доходить `Host` у `location /api/stream`.
 
 **5. Прибрати**, коли Traefik перейде на 80/443 (`bostud/deploys` docs/rollout.md §6), разом із мостом zapys:
 ```bash
