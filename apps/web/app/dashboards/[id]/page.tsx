@@ -14,8 +14,9 @@ import { StreamView, type Group } from '@/components/StreamView';
 
 const MapView = dynamic(() => import('@/components/MapView'), { ssr: false, loading: () => <p className="muted">Завантаження карти…</p> });
 const GraphView = dynamic(() => import('@/components/GraphView'), { ssr: false, loading: () => <p className="muted">Завантаження графа…</p> });
+const SpreadView = dynamic(() => import('@/components/SpreadView'), { ssr: false, loading: () => <p className="muted">Завантаження…</p> });
 
-type View = 'stream' | 'columns' | 'map' | 'graph';
+type View = 'stream' | 'columns' | 'map' | 'graph' | 'spread';
 
 export default function DashboardPage() {
   const { id } = useParams<{ id: string }>();
@@ -29,6 +30,9 @@ export default function DashboardPage() {
   const [group, setGroup] = useState<Group>('none');
   const [openId, setOpenId] = useState<string | null>(null);
   const close = useCallback(() => setOpenId(null), []);
+  /** Допис, поширення якого показано у вкладці «Поширення» */
+  const [spreadId, setSpreadId] = useState<string | null>(null);
+  const showSpread = useCallback((postId: string) => { setSpreadId(postId); setView('spread'); setOpenId(null); }, []);
 
   useEffect(() => { api.dashboard(id).then(setDash).catch(() => setDash(null)); }, [id]);
 
@@ -64,7 +68,7 @@ export default function DashboardPage() {
       </div>
       <div className="toolbar row wrap">
         <div className="seg" role="tablist">
-          {([['stream', 'Лайв-стрім'], ['columns', 'Порівняння'], ['map', 'Карта'], ['graph', 'Граф зв’язків']] as const).map(([v, label]) => (
+          {([['stream', 'Лайв-стрім'], ['columns', 'Порівняння'], ['map', 'Карта'], ['graph', 'Граф зв’язків'], ['spread', 'Поширення']] as const).map(([v, label]) => (
             <button key={v} role="tab" aria-selected={view === v} className={view === v ? 'on' : ''} onClick={() => setView(v)}>{label}</button>
           ))}
         </div>
@@ -102,9 +106,10 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {view === 'map' && <MapView posts={posts} />}
+      {view === 'map' && <MapView posts={posts} onSpread={showSpread} />}
       {view === 'graph' && <GraphView providers={dash.providers} livePosts={posts} />}
-      {openId && <RelatedPanel postId={openId} onClose={close} />}
+      {view === 'spread' && <SpreadView posts={posts} postId={spreadId} onPick={setSpreadId} />}
+      {openId && <RelatedPanel postId={openId} onClose={close} onSpread={showSpread} />}
     </section>
   );
 }

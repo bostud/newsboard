@@ -5,10 +5,11 @@ import type { Post, PostLink } from './types';
 /** Схожість, нижче якої зв’язок не вважається спорідненням: пост без таких зв’язків — оригінал. */
 export const ORIGINAL_MAX_SCORE = 0.05;
 /**
- * Схожість, від якої раніший пост вважаємо тією самою історією (як поріг «Переказу»): шлях до оригіналу
- * йде лише такими зв’язками — слабші склеюють різні події зі спільною лексикою (типові зведення тощо).
+ * Схожість, від якої раніший пост вважаємо тією самою історією: шлях до оригіналу і дерево поширення
+ * йдуть лише такими зв’язками. Слабші (на живих даних — уже 30%) склеюють різні події зі спільною
+ * лексикою: типові зведення про обстріли різних міст виглядали б однією історією.
  */
-export const STORY_MIN_SCORE = 0.3;
+export const STORY_MIN_SCORE = 0.4;
 
 /** Крок шляху до оригіналу: пост і схожість зв’язку, яким до нього дійшли. */
 export interface OriginStep { post: Post; score: number }
@@ -21,7 +22,8 @@ export type OriginTrace =
   /** origin — оригінал, path — кроки від поста до нього (без самого поста), кожен — до ранішого */
   | { kind: 'copy'; origin: Post; path: OriginStep[] };
 
-const earlier = (a: Post, b: Post) => a.publishedAt < b.publishedAt || (a.publishedAt === b.publishedAt && a.id < b.id);
+/** Чи опубліковано a раніше за b (за однакового часу — менший id). */
+export const publishedBefore = (a: Post, b: Post) => a.publishedAt < b.publishedAt || (a.publishedAt === b.publishedAt && a.id < b.id);
 
 /**
  * Шлях від поста fromId до його оригіналу в графі posts/links. Кожен крок — до найсхожішого ранішого поста
@@ -39,7 +41,7 @@ export function traceOrigin(
     const [a, b] = [byId.get(l.source), byId.get(l.target)];
     if (!a || !b || l.score < minScore) continue;
     // напрям визначаємо за часом, а не за порядком у зв’язку
-    const [old, young] = earlier(a, b) ? [a, b] : [b, a];
+    const [old, young] = publishedBefore(a, b) ? [a, b] : [b, a];
     if (a.id === fromId || b.id === fromId) { touching++; if (old.id === fromId) later++; }
     if (l.score >= storyScore) back.set(young.id, [...(back.get(young.id) ?? []), { id: old.id, score: l.score }]);
   }
@@ -49,7 +51,7 @@ export function traceOrigin(
   const seen = new Set([fromId]);
   for (let cur = fromId; ;) {
     const next = (back.get(cur) ?? []).filter(e => !seen.has(e.id))
-      .sort((x, y) => y.score - x.score || (earlier(byId.get(x.id)!, byId.get(y.id)!) ? -1 : 1))[0];
+      .sort((x, y) => y.score - x.score || (publishedBefore(byId.get(x.id)!, byId.get(y.id)!) ? -1 : 1))[0];
     if (!next) break;
     seen.add(next.id);
     path.push({ post: byId.get(next.id)!, score: next.score });

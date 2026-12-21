@@ -185,3 +185,28 @@ describe('воркер', () => {
     }
   });
 });
+
+describe('оригінал і поширення історії', () => {
+  it('spread: від оригіналу в порядку публікації; кеш і розміри', async () => {
+    const { repo, ingestor, feed } = setup();
+    await ingestor.ingest([
+      mkPost('o1', 'pravda', 'Вибух на нафтобазі в Одесі, пожежу гасять рятувальники', 40),
+      mkPost('o2', 'suspilne', 'Вибух на нафтобазі в Одесі: пожежу гасять рятувальники', 35),
+      mkPost('o3', 'nv', 'Рятувальники гасять пожежу на нафтобазі в Одесі після вибуху', 30),
+      mkPost('z1', 'nv', 'Уряд ухвалив програму підтримки фермерів', 20),
+    ]);
+    const [o1, o3, z1] = await Promise.all(['o1', 'o3', 'z1'].map(async id => (await repo.getPost(id))!));
+    expect(await feed.origin(o1)).toMatchObject({ kind: 'original', alone: false });
+    const t = await feed.origin(o3);
+    expect(t.kind === 'copy' && t.origin.id).toBe('o1');
+
+    const s = await feed.spread(o3);
+    expect(s).toMatchObject({ rootId: 'o1', selectedId: 'o3' });
+    expect(s.nodes.map(n => n.post.id)).toEqual(['o1', 'o2', 'o3']);
+    expect(s.nodes.slice(1).every(n => n.parent && n.score >= 0.4)).toBe(true);
+
+    expect(feed.cachedSpread(o3)).toBe(feed.cachedSpread(o3));
+    expect(await feed.spreadSizes([o1, o3, z1])).toEqual({ o1: 3, o3: 3, z1: 1 });
+    expect(await feed.spreadSizes([])).toEqual({});
+  });
+});

@@ -9,7 +9,8 @@ import type { CircleMarker, LayerGroup, Map as LeafletMap } from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { locationMatches } from '@news/core/locations';
 import { sharedTerms } from '@news/core/text';
-import { ORIGINAL_MAX_SCORE, STORY_MIN_SCORE, traceOrigin, type OriginStep, type OriginTrace } from '@news/core/origin';
+import { ORIGINAL_MAX_SCORE, STORY_MIN_SCORE, type OriginTrace } from '@news/core/origin';
+import { findOrigin } from '@/lib/origin';
 import { api } from '@/lib/api';
 import { fmtDateTime, useData } from '@/lib/data';
 import { clientConfig } from '@/lib/config';
@@ -59,6 +60,8 @@ interface Windows {
   setArc: (key: string, arc: Arc | null) => void;
   /** Вікно, яке треба показати й підсвітити */
   focus: { key: string; n: number } | null;
+  /** Відкрити вкладку «Поширення» для допису */
+  spread?: (postId: string) => void;
 }
 const WindowsCtx = createContext<Windows>({ placeOf: () => undefined, detach: () => {}, setArc: () => {}, focus: null });
 
@@ -79,7 +82,7 @@ function slotOffset(n: number, width: number): XY {
 
 const sameArc = (a: Arc, b: Arc) => a.score === b.score && a.from.join() === b.from.join() && a.to.join() === b.to.join();
 
-export default function MapView({ posts }: { posts: Post[] }) {
+export default function MapView({ posts, onSpread }: { posts: Post[]; onSpread?: (postId: string) => void }) {
   const el = useRef<HTMLDivElement>(null);
   const modals = useRef<HTMLDivElement>(null);
   const map = useRef<LeafletMap | null>(null);
@@ -204,7 +207,7 @@ export default function MapView({ posts }: { posts: Post[] }) {
 
   const place = placeId ? placeOf(placeId) : undefined;
   const placePosts = useMemo(() => (placeId ? byPlace.get(placeId) ?? [] : []), [byPlace, placeId]);
-  const ctx = useMemo<Windows>(() => ({ placeOf, detach, setArc, focus }), [placeOf, detach, setArc, focus]);
+  const ctx = useMemo<Windows>(() => ({ placeOf, detach, setArc, focus, spread: onSpread }), [placeOf, detach, setArc, focus, onSpread]);
 
   return (
     <>
@@ -411,52 +414,38 @@ function PostItem({ post, wordsPlace, on, near, detachable, onSelect, children }
       <Words post={post} placeId={wordsPlace} />
       {detachable && <ItemActions post={post} />}
       {on && <OriginInfo post={post} />}
+      {on && !detachable && <SpreadLink post={post} />}
       {near && <div className="small near-mark">↔ найближчий зв’язок обраного поста</div>}
       {children}
     </li>
   );
 }
 
-/** «Відкрити окремо» і «Знайти зв’язки» для зв’язаного допису */
+function SpreadLink({ post }: { post: Post }) {
+  const { spread } = useContext(WindowsCtx);
+  if (!spread) return null;
+  return (
+    <div className="mp-actions small">
+      <button className="link" onClick={() => spread(post.id)}>Карта поширення →</button>
+    </div>
+  );
+}
+
+/** «Відкрити окремо», «Поширення» і «Знайти зв’язки» для зв’язаного допису */
 function ItemActions({ post }: { post: Post }) {
-  const { detach } = useContext(WindowsCtx);
+  const { detach, spread } = useContext(WindowsCtx);
   return (
     <div className="mp-actions small">
       <button className="btn detach" onClick={() => detach(post)}>⧉ Відкрити окремо</button>
+      {spread && <button className="link" onClick={() => spread(post.id)}>Поширення →</button>}
       <a href={connectionsUrl(post.id)} target="_blank" rel="noopener noreferrer">Знайти зв’язки ↗</a>
     </div>
   );
 }
 
-/** Скільки разів продовжувати пошук від найранішого знайденого поста: граф навколо поста має обмежену глибину */
-const ORIGIN_ROUNDS = 3;
-const originCache = new Map<string, Promise<OriginTrace | null>>();
-
-/** Оригінал поста серед усіх джерел порталу: ланцюжок споріднених постів назад у часі до найранішого. */
-function findOrigin(postId: string): Promise<OriginTrace | null> {
-  const hit = originCache.get(postId);
-  if (hit) return hit;
-  const run = (async () => {
-    const g = await api.postGraph(postId, ORIGINAL_MAX_SCORE);
-    const first = traceOrigin(g.posts, g.links, postId);
-    if (first?.kind !== 'copy') return first;
-    const path: OriginStep[] = [...first.path];
-    for (let i = 1; i < ORIGIN_ROUNDS; i++) {
-      const from = path[path.length - 1].post.id;
-      const next = await api.postGraph(from, ORIGINAL_MAX_SCORE).then(d => traceOrigin(d.posts, d.links, from)).catch(() => null);
-      if (next?.kind !== 'copy') break;
-      path.push(...next.path);
-    }
-    return { kind: 'copy' as const, origin: path[path.length - 1].post, path };
-  })();
-  originCache.set(postId, run);
-  run.catch(() => originCache.delete(postId));
-  return run;
-}
-
 function OriginInfo({ post }: { post: Post }) {
   const { byId } = useData();
-  const [state, setState] = useState<{ id: string; trace?: OriginTrace | null; error?: boolean } | null>(null);
+  const [state, setState] = useState<{ id: string; trace?: OriginTrace; error?: boolean } | null>(null);
   useEffect(() => {
     let alive = true;
     setState(null);
