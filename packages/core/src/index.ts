@@ -6,3 +6,4 @@ export * from './rss';
 export * from './relatedness';
 export * from './origin';
 export * from './spread';
+export * from './tree';

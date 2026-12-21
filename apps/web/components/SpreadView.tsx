@@ -8,12 +8,11 @@ import { chainTo, spreadFrom, type SpreadNode } from '@news/core/spread';
 import { api } from '@/lib/api';
 import { clientConfig } from '@/lib/config';
 import { fmtDateTime, useData } from '@/lib/data';
-import { fmtDelta, newestFirst } from '@/lib/graph';
+import { connectionsUrl, fmtDelta, newestFirst } from '@/lib/graph';
 import { usePref } from '@/lib/hooks';
 import { loadSpread, type Spread } from '@/lib/origin';
 import type { Post } from '@/lib/types';
 import { ProviderIcon } from './ProviderIcon';
-import { connectionsUrl } from './PostWheel';
 
 /** Пороги схожості, від яких допис вважається поширенням тієї самої історії */
 const SCORES = [0.3, 0.4, 0.5, 0.6] as const;
@@ -24,11 +23,13 @@ const SIZES_CHUNK = 40;
 const COLORS = { root: '#22c55e', chain: '#ef4444', after: '#f59e0b', other: '#94a3b8', selected: '#4a8fe7' };
 type Role = 'root' | 'chain' | 'selected' | 'after' | 'other';
 
-export default function SpreadView({ posts, postId, onPick }: {
+export default function SpreadView({ posts, postId, onPick, onGraph }: {
   /** Стрічка дашборда — з неї обирають допис */
   posts: Post[];
   postId: string | null;
   onPick: (id: string) => void;
+  /** Граф зв’язків допису (у дашборді); без нього — посилання на окрему сторінку */
+  onGraph?: (id: string) => void;
 }) {
   const [score, setScore] = usePref<number>('spread.minScore', STORY_MIN_SCORE, SCORES);
   const [showAll, setShowAll] = useState(true);
@@ -88,7 +89,7 @@ export default function SpreadView({ posts, postId, onPick }: {
             <Legend />
             <SpreadChart nodes={visible} roleOf={roleOf} focusId={focusId} onFocus={setFocusId} />
             {focusId && ready.nodes.some(n => n.post.id === focusId) && (
-              <NodeDetails spread={ready} id={focusId} role={roleOf(focusId)} onPick={onPick} />
+              <NodeDetails spread={ready} id={focusId} role={roleOf(focusId)} onPick={onPick} onGraph={onGraph} />
             )}
             <SpreadTable spread={ready} nodes={visible} roleOf={roleOf} focusId={focusId} onFocus={setFocusId} />
           </>
@@ -302,7 +303,7 @@ function SpreadChart({ nodes, roleOf, focusId, onFocus }: {
   );
 }
 
-function NodeDetails({ spread, id, role, onPick }: { spread: Spread; id: string; role: Role; onPick: (id: string) => void }) {
+function NodeDetails({ spread, id, role, onPick, onGraph }: { spread: Spread; id: string; role: Role; onPick: (id: string) => void; onGraph?: (id: string) => void }) {
   const { byId } = useData();
   const byPost = new Map(spread.nodes.map(n => [n.post.id, n]));
   const n = byPost.get(id)!;
@@ -328,7 +329,9 @@ function NodeDetails({ spread, id, role, onPick }: { spread: Spread; id: string;
       <div className="mp-actions small">
         {id !== spread.selectedId && <button className="btn detach" onClick={() => onPick(id)}>Будувати поширення від цього допису</button>}
         <a href={n.post.url} target="_blank" rel="noopener noreferrer">Оригінал допису ↗</a>
-        <a href={connectionsUrl(id)} target="_blank" rel="noopener noreferrer">Знайти зв’язки ↗</a>
+        {onGraph
+          ? <button className="link" onClick={() => onGraph(id)}>Граф зв’язків →</button>
+          : <a href={connectionsUrl(id)} target="_blank" rel="noopener noreferrer">Граф зв’язків ↗</a>}
       </div>
     </div>
   );

@@ -18,7 +18,7 @@ export type Group = 'none' | 'date' | 'lang' | 'source';
 const RANGES = [1, 5, 15, 30, 60, 360, 1440, 4320] as const;
 const newestFirst = (a: Post, b: Post) => b.publishedAt.localeCompare(a.publishedAt);
 
-export function StreamView({ dashboardId, providers, livePosts, fresh, group, onOpen }: {
+export function StreamView({ dashboardId, providers, livePosts, fresh, group, onOpen, onGraph }: {
   dashboardId: string;
   providers: string[];
   /** Пости, що вже є на сторінці (початкова стрічка + лайв-стрім) */
@@ -26,6 +26,7 @@ export function StreamView({ dashboardId, providers, livePosts, fresh, group, on
   fresh: Set<string>;
   group: Group;
   onOpen: (id: string) => void;
+  onGraph?: (id: string) => void;
 }) {
   const { meta, byId } = useData();
   const cap = meta.limits.postsMultiRangeMinutes;
@@ -120,7 +121,7 @@ export function StreamView({ dashboardId, providers, livePosts, fresh, group, on
       {groups.map(([k, list]) => (
         <div key={k || 'all'}>
           {k && <h2 className="group">{k} <span className="muted small">{list.length}</span></h2>}
-          <div className="feed">{list.map(p => <PostCard key={p.id} post={p} fresh={fresh.has(p.id)} onOpen={onOpen} />)}</div>
+          <div className="feed">{list.map(p => <PostCard key={p.id} post={p} fresh={fresh.has(p.id)} onOpen={onOpen} onGraph={onGraph} />)}</div>
         </div>
       ))}
     </>

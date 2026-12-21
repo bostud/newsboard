@@ -118,6 +118,28 @@ describe('граф зв’язків', () => {
     expect(loose.posts.length).toBe(withSame.posts.length);
   });
 
+  it('/api/posts/:id/graph?since&until: лише дописи за період (сам пост — завжди)', async () => {
+    const t = (min: number) => encodeURIComponent(new Date(Date.now() - min * 60_000).toISOString());
+    const narrow = (await app.inject(`/api/posts/aa01/graph?since=${t(8)}`)).json();
+    expect(narrow.posts.map((p: any) => p.id).sort()).toEqual(['aa01', 'aa04']);
+    const early = (await app.inject(`/api/posts/aa01/graph?since=${t(60)}&until=${t(10)}`)).json();
+    expect(early.posts.map((p: any) => p.id).sort()).toEqual(['aa01', 'aa02']);
+  });
+
+  it('/api/graph/providers: близькість джерел за період', async () => {
+    const t = (min: number) => encodeURIComponent(new Date(Date.now() - min * 60_000).toISOString());
+    const a = (await app.inject(`/api/graph/providers?providers=pravda,suspilne,bbc-world,nv&since=${t(60)}&until=${t(10)}`)).json();
+    expect(a.posts).toEqual({ pravda: 1, suspilne: 1, 'bbc-world': 1, nv: 0 });
+    expect(a.pairs).toHaveLength(1);
+    expect(a.pairs[0]).toMatchObject({ a: 'pravda', b: 'suspilne', links: 1, aLinked: 1, bLinked: 1, aFirst: 1, closeness: 1 });
+    expect(a.pairs[0].lagMinutes).toBeCloseTo(10, 0);
+    // типовий період — останні 24 год; aa04 (pravda) теж пов’язаний з aa02
+    const day = (await app.inject('/api/graph/providers?providers=pravda,suspilne')).json();
+    expect(day.posts).toEqual({ pravda: 2, suspilne: 1 });
+    expect(day.pairs[0].closeness).toBeGreaterThan(0.6);
+    expect((await app.inject(`/api/graph/providers?since=${t(0)}&until=${t(60)}`)).statusCode).toBe(400);
+  });
+
   it('/api/posts/:id/origin, /spread і /api/spread/sizes: поширення історії', async () => {
     await ingestor.ingest([
       mkPost('sp01', 'pravda', 'Вибух на нафтобазі в Одесі, пожежу гасять рятувальники', 40),

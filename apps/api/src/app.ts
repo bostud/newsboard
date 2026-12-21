@@ -56,6 +56,11 @@ export function buildApp(deps: { repo: Repo; feed: FeedService; options?: Partia
 
   const providerFilter = (raw: unknown): string[] | null =>
     typeof raw !== 'string' || !raw ? null : raw.split(',').filter(id => known.has(id));
+  /** Межа періоду: ISO-час або null, якщо не задано чи не розібрано */
+  const instant = (raw: unknown): string | null => {
+    const ms = typeof raw === 'string' && raw ? Date.parse(raw) : NaN;
+    return Number.isNaN(ms) ? null : new Date(ms).toISOString();
+  };
 
   const dashboardBody = {
     type: 'object',
@@ -121,9 +126,21 @@ export function buildApp(deps: { repo: Repo; feed: FeedService; options?: Partia
     return { posts, links: await feed.links(posts) };
   });
 
-  // Граф навколо поста: споріднені, їхні споріднені… (для вкладки «Знайти зв’язки»).
-  // Типово враховує й пости того самого джерела (оновлення історії); same=0 — лише інші джерела; min — поріг схожості.
-  app.get<{ Params: { id: string }; Querystring: { providers?: string; depth?: string; same?: string; min?: string } }>('/api/posts/:id/graph', async (req, reply) => {
+  // Близькість джерел за період [since, until] (типово — останні 24 год): зведення зв’язків між дописами пар джерел.
+  // min — поріг схожості зв’язку (0–1), типово RELATED_MIN_SCORE.
+  app.get<{ Querystring: { providers?: string; since?: string; until?: string; min?: string } }>('/api/graph/providers', async (req, reply) => {
+    const until = instant(req.query.until) ?? new Date().toISOString();
+    const since = instant(req.query.since) ?? new Date(Date.parse(until) - 24 * 3_600_000).toISOString();
+    if (since > until) return reply.code(400).send({ error: 'since must not be later than until' });
+    const min = Number(req.query.min);
+    const minScore = req.query.min !== undefined && Number.isFinite(min) ? Math.min(Math.max(min, 0), 1) : undefined;
+    return feed.providerAffinity({ providerIds: providerFilter(req.query.providers), since, until, minScore });
+  });
+
+  // Граф навколо поста: споріднені, їхні споріднені… (для графа зв’язків допису).
+  // Типово враховує й пости того самого джерела (оновлення історії); same=0 — лише інші джерела; min — поріг схожості;
+  // since/until — лише дописи, опубліковані за цей період (сам пост — завжди).
+  app.get<{ Params: { id: string }; Querystring: { providers?: string; depth?: string; same?: string; min?: string; since?: string; until?: string } }>('/api/posts/:id/graph', async (req, reply) => {
     const post = await repo.getPost(req.params.id);
     if (!post) return reply.code(404).send({ error: 'post not found' });
     const depth = Math.min(Math.max(Number(req.query.depth) || o.graph.depth, 1), o.graph.depth);
@@ -131,7 +148,10 @@ export function buildApp(deps: { repo: Repo; feed: FeedService; options?: Partia
     // min — мінімальна схожість для зв’язків графа (0–1); типово — поріг спорідненості RELATED_MIN_SCORE
     const min = Number(req.query.min);
     const minScore = req.query.min !== undefined && Number.isFinite(min) ? Math.min(Math.max(min, 0), 1) : undefined;
-    const g = await feed.neighborhood(post, { depth, maxNodes: o.graph.maxNodes, providerIds: providerFilter(req.query.providers), sameProvider, minScore });
+    const g = await feed.neighborhood(post, {
+      depth, maxNodes: o.graph.maxNodes, providerIds: providerFilter(req.query.providers), sameProvider, minScore,
+      since: instant(req.query.since), until: instant(req.query.until),
+    });
     return { center: post.id, ...g };
   });
 

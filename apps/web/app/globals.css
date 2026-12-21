@@ -121,35 +121,39 @@ code { background:var(--card); padding:1px 4px; border-radius:4px; border:1px so
 .live:not(.on) .dot { background: var(--muted); animation: none; }
 .btn:disabled { opacity: .6; cursor: default; }
 
-/* ---------- Граф зв’язків (3D) ---------- */
-.graph-wrap { position:relative; height:70vh; min-height:420px; border-radius:12px; overflow:hidden; border:1px solid var(--line); background:#0b0f14; }
-.graph3d { position:absolute; inset:0; }
-.graph-empty { position:absolute; inset:0; display:grid; place-items:center; margin:0; padding:24px; text-align:center; color:#9aa3ad; pointer-events:none; }
-.graph-stats { position:absolute; left:12px; bottom:10px; color:#9aa3ad; pointer-events:none; }
-.g-tip { max-width:320px; font:13px/1.35 system-ui, sans-serif; }
+/* ---------- Граф зв’язків (2D-дерева) ---------- */
 .graph-controls { margin-top:0; }
-.legend { position:relative; width:220px; padding-bottom:16px; }
-.legend-bar { height:10px; border-radius:5px; border:1px solid var(--line); }
-.legend-marks span { position:absolute; top:13px; transform:translateX(-50%); font-size:11px; color:var(--muted); white-space:nowrap; }
-.legend-marks span:first-child { transform:none; } .legend-marks span:last-child { transform:translateX(-100%); }
-
-/* «Колесо» постів: барабан з карток, що обертається навколо горизонтальної осі */
-.wheel { position:absolute; top:12px; right:12px; bottom:12px; width:min(420px, calc(100% - 24px)); display:flex; flex-direction:column;
-  background:color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter:blur(6px); border:1px solid var(--line); border-radius:12px;
-  box-shadow:0 8px 32px rgba(0,0,0,.35); z-index:5; overflow:hidden; touch-action:none; color:var(--fg); }
-.wheel-head { display:flex; gap:8px; align-items:center; padding:10px 12px; border-bottom:1px solid var(--line); }
-.wheel-title { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.wheel-drum { position:relative; flex:1; perspective:1100px; overflow:hidden; }
-.wheel-rotor { position:absolute; inset:0; transform-style:preserve-3d; }
-.wheel-item { position:absolute; left:12px; right:12px; top:calc(50% - var(--h) / 2); height:var(--h); box-sizing:border-box; overflow:hidden;
-  padding:10px 12px; border-radius:12px; background:var(--card); border:1px solid var(--line); backface-visibility:hidden;
-  transition:transform .35s ease, opacity .35s ease; cursor:pointer; }
-.wheel-item.on { border-color:var(--accent2); box-shadow:0 0 0 2px color-mix(in srgb, var(--accent2) 35%, transparent); cursor:default; }
-.wheel-item.mark { outline:1px dashed var(--accent2); }
-.wheel-item h3 { margin:6px 0; font-size:15px; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
-.wheel-item:not(.on) h3 { -webkit-line-clamp:2; }
-.wheel-hint { margin:0; padding:6px 12px 10px; }
-@media (max-width: 640px) { .graph-wrap { height:75vh; } .wheel { top:auto; height:60%; left:8px; right:8px; width:auto; } }
+.graph2d .period { gap:8px; align-items:center; }
+.graph2d .period-custom { gap:8px; }
+.graph2d .period-custom input { font:inherit; padding:4px 6px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--fg); }
+.tree-chart { overflow-x:auto; border:1px solid var(--line); border-radius:12px; background:var(--card); margin:6px 0 10px; }
+.tree-chart svg { display:block; }
+.tree-chart .tick { stroke:var(--line); stroke-dasharray:2 4; }
+.tree-chart .tick-label { font-size:11px; fill:var(--muted); }
+.tree-chart .center-line { stroke:#4a8fe7; stroke-dasharray:4 4; opacity:.6; }
+.tree-chart .edge-halo { fill:none; stroke:#ef4444; stroke-width:9; opacity:.18; stroke-linecap:round; }
+.tree-chart .edge-extra { fill:none; stroke-dasharray:3 4; stroke-width:1; opacity:.6; }
+.tree-chart .edge-label { font-size:10px; font-weight:700; paint-order:stroke; stroke:var(--card); stroke-width:3px; }
+.tree-chart .node { cursor:pointer; outline:none; }
+.tree-chart .node-bg { fill:var(--card); }
+.tree-chart .node:hover .node-bg, .tree-chart .node:focus-visible .node-bg { stroke:var(--fg); }
+.tree-chart .node-letter { font-size:11px; font-weight:700; fill:var(--muted); pointer-events:none; }
+.tree-chart .node image { pointer-events:none; }
+.tree-chart .node-label { font-size:11px; font-weight:600; fill:var(--fg); paint-order:stroke; stroke:var(--card); stroke-width:3px; pointer-events:none; }
+.tree-chart .node-sub { font-size:10px; fill:var(--muted); pointer-events:none; }
+.tree-chart .focus-ring { fill:none; stroke:var(--accent2); stroke-width:2; stroke-dasharray:3 2; }
+.tree-table { margin-top:10px; }
+.tree-table summary { cursor:pointer; }
+.tree-leftovers { display:flex; flex-direction:column; gap:4px; margin:6px 0; }
+.prov-chip { display:inline-flex; align-items:center; gap:4px; margin:0 8px 0 4px; }
+.pair-list { list-style:none; margin:6px 0 0; padding:0; display:flex; flex-direction:column; gap:6px; }
+.pair-row { display:grid; grid-template-columns:minmax(140px, 220px) 120px 44px 1fr; gap:8px; align-items:center; }
+.pair-name { display:inline-flex; flex-wrap:wrap; align-items:center; justify-content:flex-start; gap:4px 6px; text-align:left; }
+.pair-name button { text-align:left; }
+.pair-bar { height:8px; border-radius:4px; background:color-mix(in srgb, var(--fg) 8%, transparent); overflow:hidden; }
+.pair-bar i { display:block; height:100%; background:#4a8fe7; border-radius:4px; }
+.link-legend i.dash { background:none; border-top:2px dashed var(--muted); height:0; }
+@media (max-width: 640px) { .pair-row { grid-template-columns:1fr 80px 40px; } .pair-row > .muted { grid-column:1 / -1; } }
 .link-legend { gap:12px; color:var(--muted); margin:4px 0 8px; }
 .link-legend i { display:inline-block; width:14px; height:3px; border-radius:2px; vertical-align:middle; margin-right:4px; }
 
