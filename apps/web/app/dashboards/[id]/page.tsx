@@ -37,6 +37,9 @@ export default function DashboardPage() {
   /** Допис, поширення якого показано у вкладці «Поширення» */
   const [spreadId, setSpreadId] = useState<string | null>(null);
   const showSpread = useCallback((postId: string) => { setSpreadId(postId); setView('spread'); setOpenId(null); }, []);
+  /** Допис, зв’язки якого показано у вкладці «Граф зв’язків» */
+  const [graphId, setGraphId] = useState<string | null>(null);
+  const showGraph = useCallback((postId: string) => { setGraphId(postId); setView('graph'); setOpenId(null); window.scrollTo({ top: 0 }); }, []);
 
   useEffect(() => { api.dashboard(id).then(setDash).catch(() => setDash(null)); }, [id]);
 
@@ -101,7 +104,7 @@ export default function DashboardPage() {
       {loaded && posts.length === 0 && <p className="muted">Поки немає постів. Перший збір стрічок триває кілька хвилин після запуску сервера.</p>}
 
       {view === 'stream' && posts.length > 0 && (
-        <StreamView dashboardId={dash.id} providers={dash.providers} livePosts={posts} fresh={fresh} group={group} onOpen={setOpenId} />
+        <StreamView dashboardId={dash.id} providers={dash.providers} livePosts={posts} fresh={fresh} group={group} onOpen={setOpenId} onGraph={showGraph} />
       )}
 
       {view === 'columns' && columnsBy === 'hour' && posts.length > 0 && (
@@ -114,7 +117,7 @@ export default function DashboardPage() {
             return (
               <div className="col" key={pid}>
                 <div className="col-head"><ProviderIcon provider={byId[pid]} size={24} /> {byId[pid]?.name ?? pid}</div>
-                {list.length ? list.map(p => <PostCard key={p.id} post={p} compact onOpen={setOpenId} />) : <p className="muted small">Немає постів</p>}
+                {list.length ? list.map(p => <PostCard key={p.id} post={p} compact onOpen={setOpenId} onGraph={showGraph} />) : <p className="muted small">Немає постів</p>}
               </div>
             );
           })}
@@ -122,11 +125,11 @@ export default function DashboardPage() {
       )}
 
       {(view === 'map' || view === 'persons' || view === 'events') && (
-        <RecentView kind={view} providers={dash.providers} livePosts={posts} arrivals={fresh} onOpen={setOpenId} onSpread={showSpread} />
+        <RecentView kind={view} providers={dash.providers} livePosts={posts} arrivals={fresh} onOpen={setOpenId} onSpread={showSpread} onGraph={showGraph} />
       )}
-      {view === 'graph' && <GraphView providers={dash.providers} livePosts={posts} />}
-      {view === 'spread' && <SpreadView posts={posts} postId={spreadId} onPick={setSpreadId} />}
-      {openId && <RelatedPanel postId={openId} onClose={close} onSpread={showSpread} />}
+      {view === 'graph' && <GraphView providers={dash.providers} feed={posts} postId={graphId} onPick={setGraphId} onSpread={showSpread} />}
+      {view === 'spread' && <SpreadView posts={posts} postId={spreadId} onPick={setSpreadId} onGraph={showGraph} />}
+      {openId && <RelatedPanel postId={openId} onClose={close} onSpread={showSpread} onGraph={showGraph} />}
     </section>
   );
 }

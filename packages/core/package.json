@@ -15,7 +15,8 @@
     "./events": "./src/events.ts",
     "./text": "./src/text.ts",
     "./origin": "./src/origin.ts",
-    "./spread": "./src/spread.ts"
+    "./spread": "./src/spread.ts",
+    "./tree": "./src/tree.ts"
   },
   "scripts": {
     "test": "vitest run",

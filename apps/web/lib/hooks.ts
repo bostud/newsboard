@@ -23,3 +23,9 @@ export function usePref<T extends string | number>(key: string, initial: T, allo
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   return [value, (v: T) => { setValue(v); localStorage.setItem(key, String(v)); }];
 }
+
+/** Іконки джерел, що не завантажились (у SVG бите зображення інакше показує значок помилки) */
+export function useBrokenIcons() {
+  const [broken, setBroken] = useState<Set<string>>(() => new Set());
+  return { isBroken: (id: string) => broken.has(id), markBroken: (id: string) => setBroken(b => (b.has(id) ? b : new Set(b).add(id))) };
+}

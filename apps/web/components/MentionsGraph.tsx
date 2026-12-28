@@ -27,7 +27,7 @@ function byProvider(posts: Post[]): [string, Post[]][] {
   return [...m].sort((a, b) => b[1].length - a[1].length);
 }
 
-export function MentionsGraph({ kind, groups, pulsing, legend, resetKey, onOpen }: {
+export function MentionsGraph({ kind, groups, pulsing, legend, resetKey, onOpen, onGraph }: {
   kind: keyof typeof KINDS;
   /** Групи від найбільшої, «Загальне» — остання */
   groups: PostGroup[];
@@ -37,6 +37,7 @@ export function MentionsGraph({ kind, groups, pulsing, legend, resetKey, onOpen 
   /** Зміна ключа (періоду) розкладає граф заново */
   resetKey: number;
   onOpen: (id: string) => void;
+  onGraph: (id: string) => void;
 }) {
   const { byId } = useData();
   const stage = useRef<HTMLDivElement>(null);
@@ -117,7 +118,7 @@ export function MentionsGraph({ kind, groups, pulsing, legend, resetKey, onOpen 
               {columns.map(([pid, list]) => (
                 <div className="col" key={pid}>
                   <div className="col-head"><ProviderIcon provider={byId[pid]} size={24} /> {byId[pid]?.name ?? pid} <span className="muted small">{list.length}</span></div>
-                  {list.map(p => <PostCard key={p.id} post={p} compact onOpen={onOpen} />)}
+                  {list.map(p => <PostCard key={p.id} post={p} compact onOpen={onOpen} onGraph={onGraph} />)}
                 </div>
               ))}
             </div>

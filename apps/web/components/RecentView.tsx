@@ -25,7 +25,7 @@ const hoursLabel = (h: number) => `${h} ${HOUR_WORD[plural.select(h)] ?? 'год
 
 const MENTIONS_TITLE: Record<RecentKind, string> = { map: 'Локації', persons: 'Персони', events: 'Події' };
 
-export function RecentView({ kind, providers, livePosts, arrivals, onOpen, onSpread }: {
+export function RecentView({ kind, providers, livePosts, arrivals, onOpen, onSpread, onGraph }: {
   kind: RecentKind;
   providers: string[];
   /** Пости, що вже є на сторінці (початкова стрічка + лайв-стрім) */
@@ -34,6 +34,7 @@ export function RecentView({ kind, providers, livePosts, arrivals, onOpen, onSpr
   arrivals: ReadonlyMap<string, number>;
   onOpen: (id: string) => void;
   onSpread: (postId: string) => void;
+  onGraph: (postId: string) => void;
 }) {
   const { meta } = useData();
   const [hours, setHours] = usePref<number>('recent.hours', 48, HOURS);
@@ -82,8 +83,8 @@ export function RecentView({ kind, providers, livePosts, arrivals, onOpen, onSpr
         {failed && <span className="err small">Не вдалося завантажити весь період: показано лише вже отримані дописи.</span>}
       </div>
       {kind === 'map'
-        ? <MapView posts={posts} pulsing={pulsing} legend={legend} onSpread={onSpread} />
-        : <MentionsGraph key={kind} kind={kind} groups={groups} pulsing={pulsing} legend={legend} resetKey={hours} onOpen={onOpen} />}
+        ? <MapView posts={posts} pulsing={pulsing} legend={legend} onSpread={onSpread} onGraph={onGraph} />
+        : <MentionsGraph key={kind} kind={kind} groups={groups} pulsing={pulsing} legend={legend} resetKey={hours} onOpen={onOpen} onGraph={onGraph} />}
     </>
   );
 }
