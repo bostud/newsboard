@@ -77,6 +77,14 @@ describe.skipIf(!url)('PgRepo (PostgreSQL)', () => {
     expect(await repo.linksAmong(['q1', 'q2', 'q3'], { minScore: 0, sameProvider: true })).toHaveLength(1);
   });
 
+  it('провайдери збережених дашбордів — без повторів', async () => {
+    const mk = (list: string[]) => repo.createDashboard({ name: 'D', providers: list, isPublic: false }, 'pg-owner-token-01');
+    const made = [await mk(['babel', 'nv']), await mk(['nv', 'lb'])];
+    expect((await repo.dashboardProviderIds()).sort()).toEqual(['babel', 'lb', 'nv']);
+    for (const d of made) await repo.deleteDashboard(d.id, 'pg-owner-token-01');
+    expect(await repo.dashboardProviderIds()).toEqual([]);
+  });
+
   it('стан джерел', async () => {
     const st = { ok: false, lastRun: '2026-01-01T00:00:00.000Z', lastError: 'HTTP 500', ingested: 7, nextRun: '2026-01-01T00:04:00.000Z', failures: 3 };
     await repo.saveProviderStatus('pravda', st);

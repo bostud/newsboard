@@ -50,8 +50,10 @@ export function loadConfig(env: Env = process.env) {
 
     providers: loadProviders(env),
     pollMinutes: num(env, 'POLL_MINUTES', 3, { min: 0.1 }),
-    // скільки стрічок воркер завантажує одночасно
-    ingestConcurrency: num(env, 'INGEST_CONCURRENCY', 20, { min: 1, max: 1000 }),
+    // типово збираються лише провайдери, додані хоча б до одного дашборда
+    pollAll: bool(env, 'POLL_ALL'),
+    // черга збору: скільки провайдерів обробляється одночасно (завантаження, розбір і запис), решта чекає
+    ingestConcurrency: num(env, 'INGEST_CONCURRENCY', 3, { min: 1, max: 1000 }),
     // джерело з помилками опитується рідше: пауза подвоюється до цієї межі
     pollMaxBackoffMinutes: num(env, 'POLL_MAX_BACKOFF_MINUTES', 60, { min: 1 }),
     fetchTimeoutMs: num(env, 'FETCH_TIMEOUT_SECONDS', 15, { min: 1 }) * 1000,
@@ -89,6 +91,7 @@ export function loadConfig(env: Env = process.env) {
       listLimit: num(env, 'DASHBOARDS_LIST_LIMIT', 200, { min: 1 }),
     },
 
+    recent: { maxHours: 48, maxPosts: num(env, 'RECENT_MAX_POSTS', 5000, { min: 1, max: 10_000 }) },
     graph: {
       // граф дашборда віддає пости разом зі зв’язками між ними, тож його розмір обмежено окремо від стрічки
       maxPosts: num(env, 'GRAPH_MAX_POSTS', 400, { min: 1, max: 2000 }),

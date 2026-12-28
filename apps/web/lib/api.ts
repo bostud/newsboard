@@ -22,7 +22,8 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (res.status === 204 ? undefined : await res.json()) as T;
 }
 
-export type ApiProvider = Provider & { icon: string; status: ProviderStatusLike | null };
+/** active — чи збираються дані: провайдера додано хоча б до одного дашборда */
+export type ApiProvider = Provider & { icon: string; active: boolean; status: ProviderStatusLike | null };
 export interface Meta {
   reactions: Record<string, string>;
   places: { id: string; name: string; lat: number; lon: number }[];
@@ -42,6 +43,9 @@ export const api = {
     if (q) qs.set('q', q);
     return call<Post[]>(`/api/posts?${qs}`);
   },
+  /** Усі пости за останні hours годин (до 48); truncated — показано не всі */
+  recent: (providers: string[], hours: number) =>
+    call<{ posts: Post[]; truncated: boolean }>(`/api/recent?providers=${encodeURIComponent(providers.join(','))}&hours=${hours}`),
   related: (id: string) => call<{ post: Post; related: RelatedPost[] }>(`/api/posts/${id}/related`),
   graph: (providers: string[], limit = clientConfig.graph.postsLimit) =>
     call<PostGraph>(`/api/graph?providers=${encodeURIComponent(providers.join(','))}&limit=${limit}`),
