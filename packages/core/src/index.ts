@@ -7,3 +7,7 @@ export * from './relatedness';
 export * from './origin';
 export * from './spread';
 export * from './tree';
+export * from './groups';
+export * from './bubbles';
+export * from './persons';
+export * from './events';

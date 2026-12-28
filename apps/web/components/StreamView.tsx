@@ -23,7 +23,7 @@ export function StreamView({ dashboardId, providers, livePosts, fresh, group, on
   providers: string[];
   /** Пости, що вже є на сторінці (початкова стрічка + лайв-стрім) */
   livePosts: Post[];
-  fresh: Set<string>;
+  fresh: { has(id: string): boolean };
   group: Group;
   onOpen: (id: string) => void;
   onGraph?: (id: string) => void;

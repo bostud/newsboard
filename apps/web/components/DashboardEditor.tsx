@@ -1,8 +1,9 @@
 'use client';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { api } from '@/lib/api';
 import { useData } from '@/lib/data';
+import { providerMatcher } from '@/lib/search';
 import type { Dashboard } from '@/lib/types';
 import { ProviderIcon } from './ProviderIcon';
 
@@ -16,6 +17,8 @@ export function DashboardEditor({ source }: { source?: Dashboard | null }) {
   const [isPublic, setPublic] = useState(editing ? source!.isPublic : false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [q, setQ] = useState('');
+  const found = useMemo(() => providers.filter(providerMatcher(q)), [providers, q]);
 
   const toggle = (id: string) => setChosen(c => (c.includes(id) ? c.filter(x => x !== id) : [...c, id]));
 
@@ -47,8 +50,13 @@ export function DashboardEditor({ source }: { source?: Dashboard | null }) {
       </label>
       <label className="check"><input type="checkbox" checked={isPublic} onChange={e => setPublic(e.target.checked)} /> Показувати на порталі іншим користувачам</label>
       <h2>Провайдери <span className="muted small">обрано {chosen.length}</span></h2>
+      <div className="row wrap provider-search">
+        <input type="search" className="search" value={q} onChange={e => setQ(e.target.value)}
+          placeholder="Назва, сайт, країна або мова" aria-label="Пошук провайдерів" maxLength={100} />
+        {q.trim() && <span className="muted small" role="status">знайдено {found.length} з {providers.length}</span>}
+      </div>
       <div className="pick">
-        {providers.map(p => (
+        {found.map(p => (
           <label key={p.id} className={`pick-item ${chosen.includes(p.id) ? 'on' : ''}`}>
             <input type="checkbox" checked={chosen.includes(p.id)} onChange={() => toggle(p.id)} />
             <ProviderIcon provider={p} size={32} />

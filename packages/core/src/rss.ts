@@ -49,9 +49,14 @@ export function postId(providerId: string, externalId: string): string {
   return createHash('sha1').update(`${providerId}|${externalId}`).digest('hex').slice(0, 16);
 }
 
-export interface ParseOptions { now?: Date; summaryMaxChars?: number }
+export interface ParseOptions {
+  now?: Date;
+  summaryMaxChars?: number;
+  /** Час для поста без дати в стрічці (типово — час завантаження) */
+  undatedAt?: (id: string) => string;
+}
 
-export function parseFeed(xml: string, provider: Pick<Provider, 'id' | 'lang'>, { now = new Date(), summaryMaxChars = 600 }: ParseOptions = {}): Post[] {
+export function parseFeed(xml: string, provider: Pick<Provider, 'id' | 'lang'>, { now = new Date(), summaryMaxChars = 600, undatedAt }: ParseOptions = {}): Post[] {
   const doc = parser.parse(xml);
   const isAtom = !!doc.feed;
   const items: Node[] = doc.rss ? asArray(doc.rss.channel?.item) : isAtom ? asArray(doc.feed.entry) : doc.RDF ? asArray(doc.RDF.item) : [];
@@ -60,16 +65,20 @@ export function parseFeed(xml: string, provider: Pick<Provider, 'id' | 'lang'>, 
   return items
     .map((it): Post => {
       const title = stripHtml(text(it.title));
-      const summary = stripHtml(text(it.description ?? it.summary ?? it.content ?? it.encoded ?? '')).slice(0, summaryMaxChars);
+      // порожній <description/> (Економічна правда) не має перекривати текст у content:encoded
+      const summary = ([it.description, it.summary, it.content, it.encoded].map(v => stripHtml(text(v))).find(Boolean) ?? '').slice(0, summaryMaxChars);
       const url = isAtom ? atomLink(it.link) : text(it.link) || text(it.guid);
       const externalId = text(it.guid ?? it.id) || url || title;
+      const id = postId(provider.id, externalId);
+      const dated = toIso(text(it.pubDate ?? it.published ?? it.updated ?? it.date));
       return {
-        id: postId(provider.id, externalId),
+        id,
         providerId: provider.id,
         title,
         summary,
         url,
-        publishedAt: toIso(text(it.pubDate ?? it.published ?? it.updated ?? it.date)) ?? fetchedAt,
+        // дата з майбутнього (помилка часового поясу, завтрашній номер газети) тримала б пост угорі стрічки
+        publishedAt: !dated ? undatedAt?.(id) ?? fetchedAt : dated > fetchedAt ? fetchedAt : dated,
         ingestedAt: fetchedAt,
         lang: guessLang(`${title} ${summary}`, provider.lang),
         categories: asArray(it.category).map(c => text(c) || c?.['@term']).filter(Boolean),
@@ -82,7 +91,11 @@ export function parseFeed(xml: string, provider: Pick<Provider, 'id' | 'lang'>, 
 export interface FetchOptions { timeoutMs?: number; userAgent?: string; summaryMaxChars?: number; fetchImpl?: typeof fetch }
 
 /** Що запам’ятати про стрічку між опитуваннями, щоб не завантажувати й не розбирати її знову без змін */
-export interface FeedCache { etag?: string | null; lastModified?: string | null; bodyHash?: string | null }
+export interface FeedCache {
+  etag?: string | null; lastModified?: string | null; bodyHash?: string | null;
+  /** Коли вперше побачено пости без дати (id → ISO): інакше після очищення старих вони поверталися б як нові */
+  undated?: Record<string, string>;
+}
 export interface FeedResult {
   posts: Post[];
   /** Стрічка не змінилася: 304 від сервера або те саме тіло, що й минулого разу */
@@ -105,6 +118,13 @@ function retryAfter(v: string | null, now = Date.now()): number | null {
   return Number.isNaN(t) ? null : Math.max(0, t - now);
 }
 
+/** Текст стрічки в її кодуванні: з Content-Type, інакше з XML-декларації, інакше UTF-8. */
+function decodeBody(body: ArrayBuffer, contentType: string | null): string {
+  const head = new TextDecoder('latin1').decode(body.slice(0, 200));
+  const label = /charset=["']?([\w-]+)/i.exec(contentType ?? '')?.[1] ?? /^[^>]*\bencoding=["']([\w-]+)/i.exec(head)?.[1] ?? 'utf-8';
+  try { return new TextDecoder(label).decode(body); } catch { return new TextDecoder().decode(body); }
+}
+
 /**
  * Умовне завантаження: надсилає збережені ETag / Last-Modified; на 304 нічого не завантажує.
  * Якщо сервер їх не підтримує, а тіло не змінилося, — не розбирає його вдруге.
@@ -117,14 +137,17 @@ export async function fetchFeedConditional(provider: Provider, cache: FeedCache 
   const res = await fetchImpl(provider.url, { headers, signal: AbortSignal.timeout(timeoutMs) });
   if (res.status === 304) return { posts: [], notModified: true, cache };
   if (!res.ok) throw new FeedHttpError(res.status, retryAfter(res.headers.get('retry-after')), provider.id);
-  const body = await res.text();
+  const body = decodeBody(await res.arrayBuffer(), res.headers.get('content-type'));
   const next: FeedCache = {
     etag: res.headers.get('etag'),
     lastModified: res.headers.get('last-modified'),
     bodyHash: createHash('sha1').update(body).digest('hex'),
   };
-  if (next.bodyHash === cache.bodyHash) return { posts: [], notModified: true, cache: next };
-  return { posts: parseFeed(body, provider, { summaryMaxChars }), notModified: false, cache: next };
+  if (next.bodyHash === cache.bodyHash) return { posts: [], notModified: true, cache: { ...next, undated: cache.undated } };
+  const now = new Date();
+  const undated: Record<string, string> = {};
+  const posts = parseFeed(body, provider, { now, summaryMaxChars, undatedAt: id => (undated[id] = cache.undated?.[id] ?? now.toISOString()) });
+  return { posts, notModified: false, cache: { ...next, undated } };
 }
 
 export async function fetchFeed(provider: Provider, opts: FetchOptions = {}): Promise<Post[]> {

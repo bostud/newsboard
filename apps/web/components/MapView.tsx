@@ -84,7 +84,15 @@ function slotOffset(n: number, width: number): XY {
 
 const sameArc = (a: Arc, b: Arc) => a.score === b.score && a.from.join() === b.from.join() && a.to.join() === b.to.join();
 
-export default function MapView({ posts, onSpread, onGraph }: { posts: Post[]; onSpread?: (postId: string) => void; onGraph?: (postId: string) => void }) {
+export default function MapView({ posts, pulsing, legend, onSpread, onGraph }: {
+  posts: Post[];
+  /** Місця, про які щойно вийшов допис: їхні точки пульсують */
+  pulsing?: ReadonlySet<string>;
+  /** Легенда в правому верхньому куті карти */
+  legend?: ReactNode;
+  onSpread?: (postId: string) => void;
+  onGraph?: (postId: string) => void;
+}) {
   const el = useRef<HTMLDivElement>(null);
   const modals = useRef<HTMLDivElement>(null);
   const map = useRef<LeafletMap | null>(null);
@@ -131,14 +139,16 @@ export default function MapView({ posts, onSpread, onGraph }: { posts: Post[]; o
     for (const [id, list] of byPlace) {
       const place = placeOf(id);
       if (!place) continue;
-      const c = L.circleMarker([place.lat, place.lon], { radius: 6 + Math.sqrt(list.length) * 4, ...(id === placeId ? MARKER_ON : MARKER) })
+      const radius = 6 + Math.sqrt(list.length) * 4;
+      if (pulsing?.has(id)) L.circleMarker([place.lat, place.lon], { radius, className: 'map-pulse', interactive: false }).addTo(markerLayer.current);
+      const c = L.circleMarker([place.lat, place.lon], { radius, ...(id === placeId ? MARKER_ON : MARKER) })
         .bindTooltip(`${place.name} — ${list.length}`, { direction: 'top' })
         .on('click', () => setPlaceId(id))
         .addTo(markerLayer.current);
       if (id === placeId) selected = c;
     }
     (selected as CircleMarker | null)?.bringToFront();
-  }, [L, byPlace, placeId, placeOf]);
+  }, [L, byPlace, placeId, placeOf, pulsing]);
 
   const setArc = useCallback((key: string, arc: Arc | null) => {
     setArcs(cur => {
@@ -215,6 +225,7 @@ export default function MapView({ posts, onSpread, onGraph }: { posts: Post[]; o
     <>
       <div className="map-wrap">
         <div ref={el} className="map" />
+        {legend}
         {(place || detached.length > 0) && (
           <WindowsCtx.Provider value={ctx}>
             <div className="map-modals" ref={modals}>

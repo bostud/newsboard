@@ -4,6 +4,7 @@ import cors from '@fastify/cors';
 import { ORIGINAL_MAX_SCORE, REACTIONS, places, presetDashboards, providerIcon, providers as allProviders, type Dashboard, type PostGraph, type Provider } from '@news/core';
 import type { Repo } from './repo';
 import type { FeedService } from './feed';
+import { activeProviderIds } from './active';
 
 
 const ownerToken = (req: FastifyRequest): string | null => {
@@ -26,6 +27,10 @@ export interface AppOptions {
   dashboards: { nameMax: number; maxProviders: number };
   /** Граф зв’язків: ліміт постів для /api/graph, глибина і ліміт вузлів для графа навколо поста */
   graph: { maxPosts: number; depth: number; maxNodes: number };
+  /** Карта, персони, події: найдовший період (год) і ліміт постів для /api/recent */
+  recent: { maxHours: number; maxPosts: number };
+  /** Воркер збирає всіх провайдерів, а не лише доданих до дашбордів */
+  pollAll: boolean;
   /** Найбільше id в одному запиті /api/spread/sizes */
   spreadSizesMax: number;
 }
@@ -41,6 +46,8 @@ export const defaultAppOptions: AppOptions = {
   sseRetrySeconds: 5,
   dashboards: { nameMax: 80, maxProviders: 50 },
   graph: { maxPosts: 400, depth: 2, maxNodes: 150 },
+  recent: { maxHours: 48, maxPosts: 5000 },
+  pollAll: false,
   spreadSizesMax: 100,
 };
 
@@ -86,8 +93,9 @@ export function buildApp(deps: { repo: Repo; feed: FeedService; options?: Partia
 
   // стан збору пише воркер
   app.get('/api/providers', async () => {
-    const status = await repo.providerStatus();
-    return providers.map(p => ({ ...p, icon: providerIcon(p), status: status[p.id] ?? null }));
+    const [status, active] = await Promise.all([repo.providerStatus(), activeProviderIds(repo)]);
+    // active — чи збирає воркер цього провайдера
+    return providers.map(p => ({ ...p, icon: providerIcon(p), active: o.pollAll || active.has(p.id), status: status[p.id] ?? null }));
   });
 
   app.get('/api/meta', async () => ({
@@ -111,6 +119,16 @@ export function buildApp(deps: { repo: Repo; feed: FeedService; options?: Partia
     }
     const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 200) : '';
     return repo.listPosts({ providerIds, limit, before, since, q: q || null });
+  });
+
+  // Усі пости за останні hours годин для карти, персон і подій: період довший, ніж у /api/posts, але з власним лімітом.
+  app.get<{ Querystring: { providers?: string; hours?: string } }>('/api/recent', async req => {
+    const hours = Math.min(Math.max(Number(req.query.hours) || o.recent.maxHours, 1), o.recent.maxHours);
+    const posts = await repo.listPosts({
+      providerIds: providerFilter(req.query.providers), limit: o.recent.maxPosts + 1,
+      since: new Date(Date.now() - hours * 3_600_000).toISOString(),
+    });
+    return { posts: posts.slice(0, o.recent.maxPosts), truncated: posts.length > o.recent.maxPosts };
   });
 
   app.get<{ Params: { id: string }; Querystring: { providers?: string } }>('/api/posts/:id/related', async (req, reply) => {

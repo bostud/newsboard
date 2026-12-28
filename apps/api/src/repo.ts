@@ -63,6 +63,8 @@ export interface Repo {
   providerStatus(): Promise<Record<string, ProviderStatus>>;
   saveProviderStatus(id: string, s: ProviderStatus): Promise<void>;
 
+  /** Провайдери, що є хоча б в одному збереженому дашборді. */
+  dashboardProviderIds(): Promise<string[]>;
   listDashboards(ownerToken: string | null): Promise<Dashboard[]>;
   getDashboard(id: string, ownerToken: string | null): Promise<Dashboard | null>;
   createDashboard(input: DashboardInput, ownerToken: string): Promise<Dashboard>;
@@ -252,6 +254,11 @@ export class PgRepo implements Repo {
     return rows.map(r => r.id);
   }
 
+  async dashboardProviderIds() {
+    const { rows } = await this.pool.query('SELECT DISTINCT unnest(providers) AS id FROM dashboards');
+    return rows.map(r => r.id as string);
+  }
+
   async listDashboards(ownerToken: string | null) {
     const h = ownerToken ? hashToken(ownerToken) : null;
     const { rows } = await this.pool.query(
@@ -399,6 +406,8 @@ export class MemoryRepo implements Repo {
     const { ownerHash, ...rest } = d;
     return { ...rest, mine: h != null && ownerHash === h };
   }
+
+  async dashboardProviderIds() { return [...new Set([...this.dashboards.values()].flatMap(d => d.providers))]; }
 
   async listDashboards(ownerToken: string | null) {
     const h = ownerToken ? hashToken(ownerToken) : null;
