@@ -53,7 +53,7 @@ export function loadConfig(env: Env = process.env) {
     // типово збираються лише провайдери, додані хоча б до одного дашборда
     pollAll: bool(env, 'POLL_ALL'),
     // черга збору: скільки провайдерів обробляється одночасно (завантаження, розбір і запис), решта чекає
-    ingestConcurrency: num(env, 'INGEST_CONCURRENCY', 3, { min: 1, max: 1000 }),
+    ingestConcurrency: num(env, 'INGEST_CONCURRENCY', 15, { min: 1, max: 1000 }),
     // джерело з помилками опитується рідше: пауза подвоюється до цієї межі
     pollMaxBackoffMinutes: num(env, 'POLL_MAX_BACKOFF_MINUTES', 60, { min: 1 }),
     fetchTimeoutMs: num(env, 'FETCH_TIMEOUT_SECONDS', 15, { min: 1 }) * 1000,
