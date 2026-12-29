@@ -6,33 +6,40 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { clientConfig } from '@/lib/config';
 import { useData } from '@/lib/data';
+import { usePref } from '@/lib/hooks';
 import type { Dashboard, Post } from '@/lib/types';
 import { PostCard } from '@/components/PostCard';
 import { ProviderIcon } from '@/components/ProviderIcon';
 import { RelatedPanel } from '@/components/RelatedPanel';
+import { HoursView } from '@/components/HoursView';
+import { RecentView } from '@/components/RecentView';
 import { StreamView, type Group } from '@/components/StreamView';
 
-const MapView = dynamic(() => import('@/components/MapView'), { ssr: false, loading: () => <p className="muted">Завантаження карти…</p> });
 const GraphView = dynamic(() => import('@/components/GraphView'), { ssr: false, loading: () => <p className="muted">Завантаження графа…</p> });
 const SpreadView = dynamic(() => import('@/components/SpreadView'), { ssr: false, loading: () => <p className="muted">Завантаження…</p> });
 
-type View = 'stream' | 'columns' | 'map' | 'graph' | 'spread';
+type View = 'stream' | 'columns' | 'map' | 'persons' | 'events' | 'graph' | 'spread';
 
 export default function DashboardPage() {
   const { id } = useParams<{ id: string }>();
   const { byId } = useData();
   const [dash, setDash] = useState<Dashboard | null | undefined>(undefined);
   const [posts, setPosts] = useState<Post[]>([]);
-  const [fresh, setFresh] = useState<Set<string>>(new Set());
+  /** Дописи лайв-стріму: id → коли надійшов, мс */
+  const [fresh, setFresh] = useState<Map<string, number>>(new Map());
   const [loaded, setLoaded] = useState(false);
   const [live, setLive] = useState(false);
   const [view, setView] = useState<View>('stream');
   const [group, setGroup] = useState<Group>('none');
+  const [columnsBy, setColumnsBy] = usePref<'hour' | 'none'>('columns.group', 'hour', ['hour', 'none']);
   const [openId, setOpenId] = useState<string | null>(null);
   const close = useCallback(() => setOpenId(null), []);
   /** Допис, поширення якого показано у вкладці «Поширення» */
   const [spreadId, setSpreadId] = useState<string | null>(null);
   const showSpread = useCallback((postId: string) => { setSpreadId(postId); setView('spread'); setOpenId(null); }, []);
+  /** Допис, зв’язки якого показано у вкладці «Граф зв’язків» */
+  const [graphId, setGraphId] = useState<string | null>(null);
+  const showGraph = useCallback((postId: string) => { setGraphId(postId); setView('graph'); setOpenId(null); window.scrollTo({ top: 0 }); }, []);
 
   useEffect(() => { api.dashboard(id).then(setDash).catch(() => setDash(null)); }, [id]);
 
@@ -47,7 +54,7 @@ export default function DashboardPage() {
     es.addEventListener('post', e => {
       const p: Post = JSON.parse((e as MessageEvent).data);
       setPosts(prev => (prev.some(x => x.id === p.id) ? prev : [p, ...prev]));
-      setFresh(prev => new Set(prev).add(p.id));
+      setFresh(prev => new Map(prev).set(p.id, Date.now()));
     });
     return () => es?.close();
   }, [dash]);
@@ -68,7 +75,7 @@ export default function DashboardPage() {
       </div>
       <div className="toolbar row wrap">
         <div className="seg" role="tablist">
-          {([['stream', 'Лайв-стрім'], ['columns', 'Порівняння'], ['map', 'Карта'], ['graph', 'Граф зв’язків'], ['spread', 'Поширення']] as const).map(([v, label]) => (
+          {([['stream', 'Лайв-стрім'], ['columns', 'Порівняння'], ['map', 'Карта'], ['persons', 'Персони (P2P)'], ['events', 'Події (P2E)'], ['graph', 'Граф зв’язків'], ['spread', 'Поширення']] as const).map(([v, label]) => (
             <button key={v} role="tab" aria-selected={view === v} className={view === v ? 'on' : ''} onClick={() => setView(v)}>{label}</button>
           ))}
         </div>
@@ -82,6 +89,14 @@ export default function DashboardPage() {
             </select>
           </label>
         )}
+        {view === 'columns' && (
+          <label>Групувати:{' '}
+            <select value={columnsBy} onChange={e => setColumnsBy(e.target.value as 'hour' | 'none')}>
+              <option value="hour">за годинами</option>
+              <option value="none">без групування</option>
+            </select>
+          </label>
+        )}
         <span className={`live ${live ? 'on' : ''}`}><span className="dot" /> {live ? 'наживо' : 'з’єднання…'}</span>
       </div>
 
@@ -89,27 +104,32 @@ export default function DashboardPage() {
       {loaded && posts.length === 0 && <p className="muted">Поки немає постів. Перший збір стрічок триває кілька хвилин після запуску сервера.</p>}
 
       {view === 'stream' && posts.length > 0 && (
-        <StreamView dashboardId={dash.id} providers={dash.providers} livePosts={posts} fresh={fresh} group={group} onOpen={setOpenId} />
+        <StreamView dashboardId={dash.id} providers={dash.providers} livePosts={posts} fresh={fresh} group={group} onOpen={setOpenId} onGraph={showGraph} />
       )}
 
-      {view === 'columns' && (
+      {view === 'columns' && columnsBy === 'hour' && posts.length > 0 && (
+        <HoursView providers={dash.providers} posts={posts} truncated={posts.length >= clientConfig.postsLimit} onOpen={setOpenId} />
+      )}
+      {view === 'columns' && columnsBy === 'none' && (
         <div className="columns">
           {dash.providers.map(pid => {
             const list = posts.filter(p => p.providerId === pid).slice(0, clientConfig.columnPostsLimit);
             return (
               <div className="col" key={pid}>
                 <div className="col-head"><ProviderIcon provider={byId[pid]} size={24} /> {byId[pid]?.name ?? pid}</div>
-                {list.length ? list.map(p => <PostCard key={p.id} post={p} compact onOpen={setOpenId} />) : <p className="muted small">Немає постів</p>}
+                {list.length ? list.map(p => <PostCard key={p.id} post={p} compact onOpen={setOpenId} onGraph={showGraph} />) : <p className="muted small">Немає постів</p>}
               </div>
             );
           })}
         </div>
       )}
 
-      {view === 'map' && <MapView posts={posts} onSpread={showSpread} />}
-      {view === 'graph' && <GraphView providers={dash.providers} livePosts={posts} />}
-      {view === 'spread' && <SpreadView posts={posts} postId={spreadId} onPick={setSpreadId} />}
-      {openId && <RelatedPanel postId={openId} onClose={close} onSpread={showSpread} />}
+      {(view === 'map' || view === 'persons' || view === 'events') && (
+        <RecentView kind={view} providers={dash.providers} livePosts={posts} arrivals={fresh} onOpen={setOpenId} onSpread={showSpread} onGraph={showGraph} />
+      )}
+      {view === 'graph' && <GraphView providers={dash.providers} feed={posts} postId={graphId} onPick={setGraphId} onSpread={showSpread} />}
+      {view === 'spread' && <SpreadView posts={posts} postId={spreadId} onPick={setSpreadId} onGraph={showGraph} />}
+      {openId && <RelatedPanel postId={openId} onClose={close} onSpread={showSpread} onGraph={showGraph} />}
     </section>
   );
 }

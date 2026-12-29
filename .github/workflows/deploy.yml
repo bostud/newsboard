@@ -1,0 +1,59 @@
+# Розгортання на VPS (docs/deployment.md): Actions → deploy → Run workflow з main.
+#   ci → образи newsboard-api, newsboard-web :sha у GHCR → deploy-app на сервері
+# Збирання й розгортання — спільні workflows bostud/deploys@v2. Доступ до сервера
+# і .env (секрет newsboard-env) вони беруть з Google Secret Manager через
+# Workload Identity Federation, тож у репозиторії немає секретів
+# (docs/adr/0001-deploy-on-shared-vps.md). Злиття pull request нічого не розгортає.
+name: deploy
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    name: guard (main only)
+    runs-on: ubuntu-latest
+    steps:
+      - if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::deploys run only from main, not '$GITHUB_REF'"
+          exit 1
+
+  ci:
+    needs: guard
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: ci
+    uses: bostud/deploys/.github/workflows/build-push.yml@v2
+    permissions:
+      contents: read
+      packages: write
+    with:
+      # Без build-args: веб і API на одному домені, і веб без NEXT_PUBLIC_API_URL
+      # ходить на відносні /api/..., тож образ не залежить від домену. Job
+      # збирання працює поза environment production і newsboard-env не читає.
+      images: |
+        [{"name": "newsboard-api", "context": ".", "dockerfile": "apps/api/Dockerfile"},
+         {"name": "newsboard-web", "context": ".", "dockerfile": "apps/web/Dockerfile"}]
+      tags: ${{ github.sha }}
+      skip-if-exists: true
+
+  deploy:
+    needs: build
+    uses: bostud/deploys/.github/workflows/deploy.yml@v2
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      app: newsboard
+      environment: production
+      image-registry: ${{ needs.build.outputs.registry }}
+      image-tag: ${{ github.sha }}
+      files: deploy/compose.yaml deploy/pre-deploy.sh
+      # Доступ лише для job-ів newsboard в environment production (docs/first-deploy.md §4.2).
+      env-secret: newsboard-env
+      health-url: https://${APP_DOMAIN}/api/health

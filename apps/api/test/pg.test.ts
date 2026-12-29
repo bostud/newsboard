@@ -67,6 +67,16 @@ describe.skipIf(!url)('PgRepo (PostgreSQL)', () => {
     expect((await repo.neighbours(['q1'], { minScore: 0, sameProvider: false, limit: 10 })).map(n => n.post.id)).toEqual(['q2']);
     expect((await repo.neighbours(['q1'], { minScore: 0, sameProvider: true, limit: 1 }))).toHaveLength(1);
     expect((await repo.neighbours(['q1', 'q3'], { minScore: 0, sameProvider: false, providerIds: ['suspilne'], limit: 10 })).map(n => n.center)).toEqual(['q1', 'q3']);
+    // період: лише дописи, опубліковані в межах since/until
+    const ago = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+    expect((await repo.neighbours(['q1'], { minScore: 0, sameProvider: true, limit: 10, since: ago(22) })).map(n => n.post.id)).toEqual(['q3']);
+    expect((await repo.neighbours(['q1'], { minScore: 0, sameProvider: true, limit: 10, until: ago(22) })).map(n => n.post.id)).toEqual(['q2']);
+    // близькість джерел: лише пари різних джерел, a < b, хто раніше і середнє відставання
+    const aff = await repo.providerAffinity({ providerIds: ['pravda', 'suspilne'], since: ago(60), until: ago(0), minScore: 0 });
+    expect(aff.posts).toEqual({ pravda: 3, suspilne: 1 }); // ще p1 з попереднього тесту
+    expect(aff.pairs).toHaveLength(1);
+    expect(aff.pairs[0]).toMatchObject({ a: 'pravda', b: 'suspilne', links: 2, aLinked: 2, bLinked: 1, aFirst: 1 });
+    expect(aff.pairs[0].lagMinutes).toBeCloseTo(5, 0);
     const among = await repo.linksAmong(['q1', 'q2', 'q3'], { minScore: 0, sameProvider: true });
     expect(among.map(l => `${l.source}-${l.target}`).sort()).toEqual(['q1-q2', 'q1-q3', 'q2-q3']);
     expect(typeof among[0].score).toBe('number');
@@ -75,6 +85,14 @@ describe.skipIf(!url)('PgRepo (PostgreSQL)', () => {
     expect(await repo.linksAmong(['q1', 'q2', 'q3'], { minScore: 0, sameProvider: true })).toHaveLength(3);
     await pool.query(`DELETE FROM posts WHERE id = 'q2'`);
     expect(await repo.linksAmong(['q1', 'q2', 'q3'], { minScore: 0, sameProvider: true })).toHaveLength(1);
+  });
+
+  it('провайдери збережених дашбордів — без повторів', async () => {
+    const mk = (list: string[]) => repo.createDashboard({ name: 'D', providers: list, isPublic: false }, 'pg-owner-token-01');
+    const made = [await mk(['babel', 'nv']), await mk(['nv', 'lb'])];
+    expect((await repo.dashboardProviderIds()).sort()).toEqual(['babel', 'lb', 'nv']);
+    for (const d of made) await repo.deleteDashboard(d.id, 'pg-owner-token-01');
+    expect(await repo.dashboardProviderIds()).toEqual([]);
   });
 
   it('стан джерел', async () => {

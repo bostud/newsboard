@@ -121,35 +121,39 @@ code { background:var(--card); padding:1px 4px; border-radius:4px; border:1px so
 .live:not(.on) .dot { background: var(--muted); animation: none; }
 .btn:disabled { opacity: .6; cursor: default; }
 
-/* ---------- Граф зв’язків (3D) ---------- */
-.graph-wrap { position:relative; height:70vh; min-height:420px; border-radius:12px; overflow:hidden; border:1px solid var(--line); background:#0b0f14; }
-.graph3d { position:absolute; inset:0; }
-.graph-empty { position:absolute; inset:0; display:grid; place-items:center; margin:0; padding:24px; text-align:center; color:#9aa3ad; pointer-events:none; }
-.graph-stats { position:absolute; left:12px; bottom:10px; color:#9aa3ad; pointer-events:none; }
-.g-tip { max-width:320px; font:13px/1.35 system-ui, sans-serif; }
+/* ---------- Граф зв’язків (2D-дерева) ---------- */
 .graph-controls { margin-top:0; }
-.legend { position:relative; width:220px; padding-bottom:16px; }
-.legend-bar { height:10px; border-radius:5px; border:1px solid var(--line); }
-.legend-marks span { position:absolute; top:13px; transform:translateX(-50%); font-size:11px; color:var(--muted); white-space:nowrap; }
-.legend-marks span:first-child { transform:none; } .legend-marks span:last-child { transform:translateX(-100%); }
-
-/* «Колесо» постів: барабан з карток, що обертається навколо горизонтальної осі */
-.wheel { position:absolute; top:12px; right:12px; bottom:12px; width:min(420px, calc(100% - 24px)); display:flex; flex-direction:column;
-  background:color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter:blur(6px); border:1px solid var(--line); border-radius:12px;
-  box-shadow:0 8px 32px rgba(0,0,0,.35); z-index:5; overflow:hidden; touch-action:none; color:var(--fg); }
-.wheel-head { display:flex; gap:8px; align-items:center; padding:10px 12px; border-bottom:1px solid var(--line); }
-.wheel-title { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.wheel-drum { position:relative; flex:1; perspective:1100px; overflow:hidden; }
-.wheel-rotor { position:absolute; inset:0; transform-style:preserve-3d; }
-.wheel-item { position:absolute; left:12px; right:12px; top:calc(50% - var(--h) / 2); height:var(--h); box-sizing:border-box; overflow:hidden;
-  padding:10px 12px; border-radius:12px; background:var(--card); border:1px solid var(--line); backface-visibility:hidden;
-  transition:transform .35s ease, opacity .35s ease; cursor:pointer; }
-.wheel-item.on { border-color:var(--accent2); box-shadow:0 0 0 2px color-mix(in srgb, var(--accent2) 35%, transparent); cursor:default; }
-.wheel-item.mark { outline:1px dashed var(--accent2); }
-.wheel-item h3 { margin:6px 0; font-size:15px; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
-.wheel-item:not(.on) h3 { -webkit-line-clamp:2; }
-.wheel-hint { margin:0; padding:6px 12px 10px; }
-@media (max-width: 640px) { .graph-wrap { height:75vh; } .wheel { top:auto; height:60%; left:8px; right:8px; width:auto; } }
+.graph2d .period { gap:8px; align-items:center; }
+.graph2d .period-custom { gap:8px; }
+.graph2d .period-custom input { font:inherit; padding:4px 6px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--fg); }
+.tree-chart { overflow-x:auto; border:1px solid var(--line); border-radius:12px; background:var(--card); margin:6px 0 10px; }
+.tree-chart svg { display:block; }
+.tree-chart .tick { stroke:var(--line); stroke-dasharray:2 4; }
+.tree-chart .tick-label { font-size:11px; fill:var(--muted); }
+.tree-chart .center-line { stroke:#4a8fe7; stroke-dasharray:4 4; opacity:.6; }
+.tree-chart .edge-halo { fill:none; stroke:#ef4444; stroke-width:9; opacity:.18; stroke-linecap:round; }
+.tree-chart .edge-extra { fill:none; stroke-dasharray:3 4; stroke-width:1; opacity:.6; }
+.tree-chart .edge-label { font-size:10px; font-weight:700; paint-order:stroke; stroke:var(--card); stroke-width:3px; }
+.tree-chart .node { cursor:pointer; outline:none; }
+.tree-chart .node-bg { fill:var(--card); }
+.tree-chart .node:hover .node-bg, .tree-chart .node:focus-visible .node-bg { stroke:var(--fg); }
+.tree-chart .node-letter { font-size:11px; font-weight:700; fill:var(--muted); pointer-events:none; }
+.tree-chart .node image { pointer-events:none; }
+.tree-chart .node-label { font-size:11px; font-weight:600; fill:var(--fg); paint-order:stroke; stroke:var(--card); stroke-width:3px; pointer-events:none; }
+.tree-chart .node-sub { font-size:10px; fill:var(--muted); pointer-events:none; }
+.tree-chart .focus-ring { fill:none; stroke:var(--accent2); stroke-width:2; stroke-dasharray:3 2; }
+.tree-table { margin-top:10px; }
+.tree-table summary { cursor:pointer; }
+.tree-leftovers { display:flex; flex-direction:column; gap:4px; margin:6px 0; }
+.prov-chip { display:inline-flex; align-items:center; gap:4px; margin:0 8px 0 4px; }
+.pair-list { list-style:none; margin:6px 0 0; padding:0; display:flex; flex-direction:column; gap:6px; }
+.pair-row { display:grid; grid-template-columns:minmax(140px, 220px) 120px 44px 1fr; gap:8px; align-items:center; }
+.pair-name { display:inline-flex; flex-wrap:wrap; align-items:center; justify-content:flex-start; gap:4px 6px; text-align:left; }
+.pair-name button { text-align:left; }
+.pair-bar { height:8px; border-radius:4px; background:color-mix(in srgb, var(--fg) 8%, transparent); overflow:hidden; }
+.pair-bar i { display:block; height:100%; background:#4a8fe7; border-radius:4px; }
+.link-legend i.dash { background:none; border-top:2px dashed var(--muted); height:0; }
+@media (max-width: 640px) { .pair-row { grid-template-columns:1fr 80px 40px; } .pair-row > .muted { grid-column:1 / -1; } }
 .link-legend { gap:12px; color:var(--muted); margin:4px 0 8px; }
 .link-legend i { display:inline-block; width:14px; height:3px; border-radius:2px; vertical-align:middle; margin-right:4px; }
 
@@ -164,6 +168,9 @@ code { background:var(--card); padding:1px 4px; border-radius:4px; border:1px so
 .stream-filters { gap:12px; margin:0 0 6px; align-items:center; }
 .stream-filters select { padding:6px; border-radius:6px; font:inherit; background:var(--card); color:var(--fg); border:1px solid var(--line); }
 .search { flex:1 1 260px; max-width:420px; padding:7px 10px; border-radius:8px; font:inherit; background:var(--card); color:var(--fg); border:1px solid var(--line); }
+.provider-search { margin-bottom:12px; }
+.table-wrap { overflow-x:auto; }
+@media (max-width: 640px) { .table-wrap .table { font-size:13px; } .table-wrap .table th, .table-wrap .table td { padding:8px 5px; } }
 .search:focus { outline:2px solid var(--accent2); outline-offset:0; }
 
 /* ---------- Поширення новини ---------- */
@@ -209,3 +216,56 @@ code { background:var(--card); padding:1px 4px; border-radius:4px; border:1px so
 .spread-table tr.role-after td:first-child { box-shadow:inset 3px 0 0 #f59e0b; }
 .spread-table tr.role-selected, .spread-table tr.role-root { font-weight:600; }
 @media (max-width: 900px) { .spread { grid-template-columns:1fr; } .spread-pick { position:static; max-height:320px; } }
+
+/* вкладок багато: на вузькому екрані смуга гортається, а не обрізається */
+.toolbar .seg { max-width:100%; overflow-x:auto; }
+.toolbar .seg button { flex:none; white-space:nowrap; }
+
+/* ---------- Порівняння за годинами ---------- */
+.hours { overflow:auto; max-height:78vh; border:1px solid var(--line); border-radius:12px; background:var(--card); }
+.hours table { width:100%; border-collapse:separate; border-spacing:0; }
+.hours th, .hours td { padding:8px 10px; text-align:left; vertical-align:top; border-bottom:1px solid var(--line); border-right:1px solid var(--line); min-width:200px; }
+.hours thead th { position:sticky; top:0; z-index:2; background:var(--bg); }
+.hours tr > th:first-child { position:sticky; left:0; z-index:1; min-width:112px; width:112px; background:var(--bg); }
+.hours thead tr > th:first-child { z-index:3; }
+.hours tbody th > * { display:block; }
+.hours-day { color:var(--accent2); }
+.hours-count { display:block; font-size:18px; line-height:1.2; }
+.hours-post { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; width:100%; margin-top:6px; padding:0; border:0; background:none; color:var(--fg); font:inherit; font-size:13px; line-height:1.35; text-align:left; cursor:pointer; }
+.hours-post:hover { color:var(--accent2); }
+.hours-post time { color:var(--muted); font-variant-numeric:tabular-nums; }
+@media (max-width: 640px) { .hours th, .hours td { min-width:160px; } .hours tr > th:first-child { min-width:92px; width:92px; } }
+
+/* ---------- Карта, персони, події: пульсація, легенда, граф без ребер ---------- */
+.map-wrap { isolation:isolate; }
+.map-pulse { fill:none; stroke:#f59e0b; stroke-width:4; transform-box:fill-box; transform-origin:center; animation:ring 1.4s ease-out infinite; }
+@keyframes ring { from { transform:scale(1); opacity:.95; } to { transform:scale(2); opacity:0; } }
+.plegend { background:color-mix(in srgb, var(--card) 94%, transparent); border:1px solid var(--line); border-radius:12px; font-size:12px; overflow:hidden; }
+.plegend summary { padding:8px 12px; font-weight:600; font-size:13px; cursor:pointer; }
+.plegend-body { overflow:auto; max-height:min(50vh, 420px); }
+.plegend table { border-collapse:collapse; width:100%; }
+.plegend th, .plegend td { padding:5px 8px; text-align:left; vertical-align:top; border-top:1px solid var(--line); }
+.plegend thead th { color:var(--muted); font-weight:500; }
+.plegend td:nth-child(2) { white-space:nowrap; } .plegend td:nth-child(3) { text-align:right; font-variant-numeric:tabular-nums; }
+.map-wrap > .plegend { position:absolute; top:12px; right:12px; z-index:1050; width:min(400px, calc(100% - 80px)); box-shadow:0 6px 20px rgba(0,0,0,.18); }
+.map-wrap > .plegend:not([open]) { width:auto; }
+.mgraph { display:flex; gap:14px; align-items:flex-start; }
+.mgraph-main { flex:1; min-width:0; }
+.mgraph > .plegend { flex:none; width:380px; } .mgraph > .plegend:not([open]) { width:auto; }
+.mgraph-stage { position:relative; margin-top:10px; overflow:hidden; }
+.mnode { position:absolute; left:0; top:0; display:flex; flex-direction:column; align-items:center; gap:3px; padding:0; border:0; background:none; color:var(--fg); font:inherit; cursor:pointer; transition:transform .5s ease; }
+.mnode-dot { position:relative; display:grid; place-items:center; flex:none; border-radius:50%; font-weight:700; font-size:13px; background:color-mix(in srgb, var(--accent2) 28%, var(--card)); border:2px solid var(--accent2); }
+.mnode-label { font-size:12px; line-height:1.2; max-height:2.4em; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow-wrap:anywhere; }
+.mnode:hover .mnode-dot, .mnode.on .mnode-dot { border-color:#f59e0b; background:color-mix(in srgb, #f59e0b 30%, var(--card)); }
+.mnode.general .mnode-dot { border:2px dashed var(--muted); background:var(--card); }
+.mnode.pulse { z-index:1; }
+.mnode.pulse .mnode-dot::after { content:''; position:absolute; inset:-2px; border-radius:50%; border:4px solid #f59e0b; animation:ring 1.4s ease-out infinite; }
+@media (max-width: 900px) {
+  .mgraph { flex-direction:column-reverse; align-items:stretch; } .mgraph > .plegend, .mgraph > .plegend:not([open]) { width:auto; }
+  .mgraph-main { width:100%; }
+}
+@media (max-width: 640px) {
+  .map-wrap { display:flex; flex-direction:column; } .map-wrap > .plegend, .map-wrap > .plegend:not([open]) { position:static; order:-1; width:auto; margin-bottom:8px; }
+  .plegend-body { max-height:240px; }
+}
+@media (prefers-reduced-motion: reduce) { .map-pulse, .mnode.pulse .mnode-dot::after { animation:none; transform:scale(1.25); } .mnode { transition:none; } }

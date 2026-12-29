@@ -14,7 +14,8 @@ describe('loadConfig', () => {
     expect(c.corsOrigin).toEqual(['http://localhost:3000']);
     expect(c.providers).toHaveLength(providers.length);
     expect(c.related).toEqual({ windowHours: 48, minScore: 0.18, locationBonus: 0.1, limit: 30, maxTermDf: 2000, maxCandidates: 2000, maxLinks: 50, thresholds: { repeat: 0.6, retell: 0.3, distortion: 0.2 } });
-    expect(c.ingestConcurrency).toBe(20);
+    expect(c.ingestConcurrency).toBe(15);
+    expect(c.pollAll).toBe(false);
     expect(c.demo).toBe(false);
   });
 

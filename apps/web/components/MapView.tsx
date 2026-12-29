@@ -17,7 +17,7 @@ import { clientConfig } from '@/lib/config';
 import { newestFirst } from '@/lib/graph';
 import type { Post, RelatedPost } from '@/lib/types';
 import { ProviderIcon } from './ProviderIcon';
-import { connectionsUrl } from './PostWheel';
+import { connectionsUrl } from '@/lib/graph';
 
 type Leaflet = typeof import('leaflet');
 type LatLon = [number, number];
@@ -62,6 +62,8 @@ interface Windows {
   focus: { key: string; n: number } | null;
   /** Відкрити вкладку «Поширення» для допису */
   spread?: (postId: string) => void;
+  /** Граф зв’язків допису (у дашборді); без нього — посилання на окрему сторінку */
+  graph?: (postId: string) => void;
 }
 const WindowsCtx = createContext<Windows>({ placeOf: () => undefined, detach: () => {}, setArc: () => {}, focus: null });
 
@@ -82,7 +84,15 @@ function slotOffset(n: number, width: number): XY {
 
 const sameArc = (a: Arc, b: Arc) => a.score === b.score && a.from.join() === b.from.join() && a.to.join() === b.to.join();
 
-export default function MapView({ posts, onSpread }: { posts: Post[]; onSpread?: (postId: string) => void }) {
+export default function MapView({ posts, pulsing, legend, onSpread, onGraph }: {
+  posts: Post[];
+  /** Місця, про які щойно вийшов допис: їхні точки пульсують */
+  pulsing?: ReadonlySet<string>;
+  /** Легенда в правому верхньому куті карти */
+  legend?: ReactNode;
+  onSpread?: (postId: string) => void;
+  onGraph?: (postId: string) => void;
+}) {
   const el = useRef<HTMLDivElement>(null);
   const modals = useRef<HTMLDivElement>(null);
   const map = useRef<LeafletMap | null>(null);
@@ -129,14 +139,16 @@ export default function MapView({ posts, onSpread }: { posts: Post[]; onSpread?:
     for (const [id, list] of byPlace) {
       const place = placeOf(id);
       if (!place) continue;
-      const c = L.circleMarker([place.lat, place.lon], { radius: 6 + Math.sqrt(list.length) * 4, ...(id === placeId ? MARKER_ON : MARKER) })
+      const radius = 6 + Math.sqrt(list.length) * 4;
+      if (pulsing?.has(id)) L.circleMarker([place.lat, place.lon], { radius, className: 'map-pulse', interactive: false }).addTo(markerLayer.current);
+      const c = L.circleMarker([place.lat, place.lon], { radius, ...(id === placeId ? MARKER_ON : MARKER) })
         .bindTooltip(`${place.name} — ${list.length}`, { direction: 'top' })
         .on('click', () => setPlaceId(id))
         .addTo(markerLayer.current);
       if (id === placeId) selected = c;
     }
     (selected as CircleMarker | null)?.bringToFront();
-  }, [L, byPlace, placeId, placeOf]);
+  }, [L, byPlace, placeId, placeOf, pulsing]);
 
   const setArc = useCallback((key: string, arc: Arc | null) => {
     setArcs(cur => {
@@ -207,12 +219,13 @@ export default function MapView({ posts, onSpread }: { posts: Post[]; onSpread?:
 
   const place = placeId ? placeOf(placeId) : undefined;
   const placePosts = useMemo(() => (placeId ? byPlace.get(placeId) ?? [] : []), [byPlace, placeId]);
-  const ctx = useMemo<Windows>(() => ({ placeOf, detach, setArc, focus, spread: onSpread }), [placeOf, detach, setArc, focus, onSpread]);
+  const ctx = useMemo<Windows>(() => ({ placeOf, detach, setArc, focus, spread: onSpread, graph: onGraph }), [placeOf, detach, setArc, focus, onSpread, onGraph]);
 
   return (
     <>
       <div className="map-wrap">
         <div ref={el} className="map" />
+        {legend}
         {(place || detached.length > 0) && (
           <WindowsCtx.Provider value={ctx}>
             <div className="map-modals" ref={modals}>
@@ -433,12 +446,14 @@ function SpreadLink({ post }: { post: Post }) {
 
 /** «Відкрити окремо», «Поширення» і «Знайти зв’язки» для зв’язаного допису */
 function ItemActions({ post }: { post: Post }) {
-  const { detach, spread } = useContext(WindowsCtx);
+  const { detach, spread, graph } = useContext(WindowsCtx);
   return (
     <div className="mp-actions small">
       <button className="btn detach" onClick={() => detach(post)}>⧉ Відкрити окремо</button>
       {spread && <button className="link" onClick={() => spread(post.id)}>Поширення →</button>}
-      <a href={connectionsUrl(post.id)} target="_blank" rel="noopener noreferrer">Знайти зв’язки ↗</a>
+      {graph
+        ? <button className="link" onClick={() => graph(post.id)}>Граф зв’язків →</button>
+        : <a href={connectionsUrl(post.id)} target="_blank" rel="noopener noreferrer">Граф зв’язків ↗</a>}
     </div>
   );
 }

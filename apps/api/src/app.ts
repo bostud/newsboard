@@ -4,6 +4,7 @@ import cors from '@fastify/cors';
 import { ORIGINAL_MAX_SCORE, REACTIONS, places, presetDashboards, providerIcon, providers as allProviders, type Dashboard, type PostGraph, type Provider } from '@news/core';
 import type { Repo } from './repo';
 import type { FeedService } from './feed';
+import { activeProviderIds } from './active';
 
 
 const ownerToken = (req: FastifyRequest): string | null => {
@@ -26,6 +27,10 @@ export interface AppOptions {
   dashboards: { nameMax: number; maxProviders: number };
   /** Граф зв’язків: ліміт постів для /api/graph, глибина і ліміт вузлів для графа навколо поста */
   graph: { maxPosts: number; depth: number; maxNodes: number };
+  /** Карта, персони, події: найдовший період (год) і ліміт постів для /api/recent */
+  recent: { maxHours: number; maxPosts: number };
+  /** Воркер збирає всіх провайдерів, а не лише доданих до дашбордів */
+  pollAll: boolean;
   /** Найбільше id в одному запиті /api/spread/sizes */
   spreadSizesMax: number;
 }
@@ -41,6 +46,8 @@ export const defaultAppOptions: AppOptions = {
   sseRetrySeconds: 5,
   dashboards: { nameMax: 80, maxProviders: 50 },
   graph: { maxPosts: 400, depth: 2, maxNodes: 150 },
+  recent: { maxHours: 48, maxPosts: 5000 },
+  pollAll: false,
   spreadSizesMax: 100,
 };
 
@@ -56,6 +63,11 @@ export function buildApp(deps: { repo: Repo; feed: FeedService; options?: Partia
 
   const providerFilter = (raw: unknown): string[] | null =>
     typeof raw !== 'string' || !raw ? null : raw.split(',').filter(id => known.has(id));
+  /** Межа періоду: ISO-час або null, якщо не задано чи не розібрано */
+  const instant = (raw: unknown): string | null => {
+    const ms = typeof raw === 'string' && raw ? Date.parse(raw) : NaN;
+    return Number.isNaN(ms) ? null : new Date(ms).toISOString();
+  };
 
   const dashboardBody = {
     type: 'object',
@@ -81,8 +93,9 @@ export function buildApp(deps: { repo: Repo; feed: FeedService; options?: Partia
 
   // стан збору пише воркер
   app.get('/api/providers', async () => {
-    const status = await repo.providerStatus();
-    return providers.map(p => ({ ...p, icon: providerIcon(p), status: status[p.id] ?? null }));
+    const [status, active] = await Promise.all([repo.providerStatus(), activeProviderIds(repo)]);
+    // active — чи збирає воркер цього провайдера
+    return providers.map(p => ({ ...p, icon: providerIcon(p), active: o.pollAll || active.has(p.id), status: status[p.id] ?? null }));
   });
 
   app.get('/api/meta', async () => ({
@@ -108,6 +121,16 @@ export function buildApp(deps: { repo: Repo; feed: FeedService; options?: Partia
     return repo.listPosts({ providerIds, limit, before, since, q: q || null });
   });
 
+  // Усі пости за останні hours годин для карти, персон і подій: період довший, ніж у /api/posts, але з власним лімітом.
+  app.get<{ Querystring: { providers?: string; hours?: string } }>('/api/recent', async req => {
+    const hours = Math.min(Math.max(Number(req.query.hours) || o.recent.maxHours, 1), o.recent.maxHours);
+    const posts = await repo.listPosts({
+      providerIds: providerFilter(req.query.providers), limit: o.recent.maxPosts + 1,
+      since: new Date(Date.now() - hours * 3_600_000).toISOString(),
+    });
+    return { posts: posts.slice(0, o.recent.maxPosts), truncated: posts.length > o.recent.maxPosts };
+  });
+
   app.get<{ Params: { id: string }; Querystring: { providers?: string } }>('/api/posts/:id/related', async (req, reply) => {
     const post = await repo.getPost(req.params.id);
     if (!post) return reply.code(404).send({ error: 'post not found' });
@@ -121,9 +144,21 @@ export function buildApp(deps: { repo: Repo; feed: FeedService; options?: Partia
     return { posts, links: await feed.links(posts) };
   });
 
-  // Граф навколо поста: споріднені, їхні споріднені… (для вкладки «Знайти зв’язки»).
-  // Типово враховує й пости того самого джерела (оновлення історії); same=0 — лише інші джерела; min — поріг схожості.
-  app.get<{ Params: { id: string }; Querystring: { providers?: string; depth?: string; same?: string; min?: string } }>('/api/posts/:id/graph', async (req, reply) => {
+  // Близькість джерел за період [since, until] (типово — останні 24 год): зведення зв’язків між дописами пар джерел.
+  // min — поріг схожості зв’язку (0–1), типово RELATED_MIN_SCORE.
+  app.get<{ Querystring: { providers?: string; since?: string; until?: string; min?: string } }>('/api/graph/providers', async (req, reply) => {
+    const until = instant(req.query.until) ?? new Date().toISOString();
+    const since = instant(req.query.since) ?? new Date(Date.parse(until) - 24 * 3_600_000).toISOString();
+    if (since > until) return reply.code(400).send({ error: 'since must not be later than until' });
+    const min = Number(req.query.min);
+    const minScore = req.query.min !== undefined && Number.isFinite(min) ? Math.min(Math.max(min, 0), 1) : undefined;
+    return feed.providerAffinity({ providerIds: providerFilter(req.query.providers), since, until, minScore });
+  });
+
+  // Граф навколо поста: споріднені, їхні споріднені… (для графа зв’язків допису).
+  // Типово враховує й пости того самого джерела (оновлення історії); same=0 — лише інші джерела; min — поріг схожості;
+  // since/until — лише дописи, опубліковані за цей період (сам пост — завжди).
+  app.get<{ Params: { id: string }; Querystring: { providers?: string; depth?: string; same?: string; min?: string; since?: string; until?: string } }>('/api/posts/:id/graph', async (req, reply) => {
     const post = await repo.getPost(req.params.id);
     if (!post) return reply.code(404).send({ error: 'post not found' });
     const depth = Math.min(Math.max(Number(req.query.depth) || o.graph.depth, 1), o.graph.depth);
@@ -131,7 +166,10 @@ export function buildApp(deps: { repo: Repo; feed: FeedService; options?: Partia
     // min — мінімальна схожість для зв’язків графа (0–1); типово — поріг спорідненості RELATED_MIN_SCORE
     const min = Number(req.query.min);
     const minScore = req.query.min !== undefined && Number.isFinite(min) ? Math.min(Math.max(min, 0), 1) : undefined;
-    const g = await feed.neighborhood(post, { depth, maxNodes: o.graph.maxNodes, providerIds: providerFilter(req.query.providers), sameProvider, minScore });
+    const g = await feed.neighborhood(post, {
+      depth, maxNodes: o.graph.maxNodes, providerIds: providerFilter(req.query.providers), sameProvider, minScore,
+      since: instant(req.query.since), until: instant(req.query.until),
+    });
     return { center: post.id, ...g };
   });
 

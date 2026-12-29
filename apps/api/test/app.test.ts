@@ -40,6 +40,20 @@ describe('пости', () => {
     expect(after.find((p: any) => p.id === 'pravda').status).toMatchObject({ ok: true, ingested: 5 });
   });
 
+  it('active: провайдера додано до готового або створеного дашборда', async () => {
+    const active = async (a = app) => (await a.inject('/api/providers')).json().filter((p: any) => p.active).map((p: any) => p.id);
+    const before = await active();
+    expect(before).toContain('pravda');
+    expect(before).not.toContain('babel');
+    const r = await app.inject({ method: 'POST', url: '/api/dashboards', headers: { 'x-owner-token': TOKEN }, payload: { name: 'A', providers: ['babel'], isPublic: false } });
+    expect(await active()).toContain('babel');
+    await app.inject({ method: 'DELETE', url: `/api/dashboards/${r.json().id}`, headers: { 'x-owner-token': TOKEN } });
+    expect(await active()).toEqual(before);
+    const all = buildApp({ repo, feed, options: { pollAll: true } });
+    expect(await active(all)).toHaveLength(providers.length);
+    await all.close();
+  });
+
   it('стара новина за межами вікна не зберігається', async () => {
     expect(await repo.getPost('old1')).toBeNull();
   });
@@ -67,6 +81,25 @@ describe('пости', () => {
     expect(await ids(`q=${encodeURIComponent('%')}`)).toEqual([]);
     expect(await ids(`q=${encodeURIComponent('дрони')}&since=${since(25)}`)).toEqual(['aa02']);
     expect(await ids(`q=${encodeURIComponent('   ')}`)).toEqual(['aa03', 'aa02', 'aa01']);
+  });
+
+  it('/api/recent: пости за період, для кількох джерел', async () => {
+    const r2 = new MemoryRepo();
+    await r2.insertPosts([
+      mkPost('m1', 'pravda', 'У Києві дощ', 30), mkPost('m2', 'nv', 'Львів святкує', 60 * 5),
+      mkPost('m3', 'nv', 'Без місця', 10), mkPost('m4', 'pravda', 'Одеса', 60 * 47), mkPost('m5', 'pravda', 'Харків', 60 * 50),
+    ]);
+    const a = buildApp({ repo: r2, feed: new FeedService(r2, new MemoryBus()) });
+    const ids = async (qs: string) => (await a.inject(`/api/recent?${qs}`)).json().posts.map((p: any) => p.id);
+    expect(await ids('providers=pravda,nv&hours=48')).toEqual(['m3', 'm1', 'm2', 'm4']);
+    expect(await ids('providers=pravda,nv&hours=6')).toEqual(['m3', 'm1', 'm2']);
+    expect(await ids('providers=nv&hours=1')).toEqual(['m3']);
+    // більше за 48 год або некоректне — 48
+    expect(await ids('hours=500')).toEqual(['m3', 'm1', 'm2', 'm4']);
+    expect(await ids('hours=abc')).toEqual(['m3', 'm1', 'm2', 'm4']);
+    const b = buildApp({ repo: r2, feed: new FeedService(r2, new MemoryBus()), options: { recent: { maxHours: 48, maxPosts: 2 } } });
+    expect((await b.inject('/api/recent')).json()).toMatchObject({ truncated: true, posts: [{ id: 'm3' }, { id: 'm1' }] });
+    await a.close(); await b.close();
   });
 
   it('спорідненість', async () => {
@@ -116,6 +149,28 @@ describe('граф зв’язків', () => {
     expect(strict.links.every((l: any) => l.score >= weak + 0.01)).toBe(true);
     const loose = (await app.inject('/api/posts/aa01/graph?min=abc')).json();
     expect(loose.posts.length).toBe(withSame.posts.length);
+  });
+
+  it('/api/posts/:id/graph?since&until: лише дописи за період (сам пост — завжди)', async () => {
+    const t = (min: number) => encodeURIComponent(new Date(Date.now() - min * 60_000).toISOString());
+    const narrow = (await app.inject(`/api/posts/aa01/graph?since=${t(8)}`)).json();
+    expect(narrow.posts.map((p: any) => p.id).sort()).toEqual(['aa01', 'aa04']);
+    const early = (await app.inject(`/api/posts/aa01/graph?since=${t(60)}&until=${t(10)}`)).json();
+    expect(early.posts.map((p: any) => p.id).sort()).toEqual(['aa01', 'aa02']);
+  });
+
+  it('/api/graph/providers: близькість джерел за період', async () => {
+    const t = (min: number) => encodeURIComponent(new Date(Date.now() - min * 60_000).toISOString());
+    const a = (await app.inject(`/api/graph/providers?providers=pravda,suspilne,bbc-world,nv&since=${t(60)}&until=${t(10)}`)).json();
+    expect(a.posts).toEqual({ pravda: 1, suspilne: 1, 'bbc-world': 1, nv: 0 });
+    expect(a.pairs).toHaveLength(1);
+    expect(a.pairs[0]).toMatchObject({ a: 'pravda', b: 'suspilne', links: 1, aLinked: 1, bLinked: 1, aFirst: 1, closeness: 1 });
+    expect(a.pairs[0].lagMinutes).toBeCloseTo(10, 0);
+    // типовий період — останні 24 год; aa04 (pravda) теж пов’язаний з aa02
+    const day = (await app.inject('/api/graph/providers?providers=pravda,suspilne')).json();
+    expect(day.posts).toEqual({ pravda: 2, suspilne: 1 });
+    expect(day.pairs[0].closeness).toBeGreaterThan(0.6);
+    expect((await app.inject(`/api/graph/providers?since=${t(0)}&until=${t(60)}`)).statusCode).toBe(400);
   });
 
   it('/api/posts/:id/origin, /spread і /api/spread/sizes: поширення історії', async () => {

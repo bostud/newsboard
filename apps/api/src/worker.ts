@@ -9,6 +9,7 @@ import { PgBus } from './bus';
 import { Ingestor } from './ingest';
 import { startPolling } from './poller';
 import { seedDemo } from './demo';
+import { activeProviderIds } from './active';
 
 const pool = new pg.Pool({ connectionString: config.databaseUrl });
 await migrate(pool);
@@ -28,6 +29,7 @@ if (config.demo) {
   ({ stop } = startPolling(ingestor, repo, config.providers, {
     intervalMs: config.pollMinutes * 60_000,
     concurrency: config.ingestConcurrency,
+    active: config.pollAll ? undefined : () => activeProviderIds(repo),
     maxBackoffMs: config.pollMaxBackoffMinutes * 60_000,
     fetch: { timeoutMs: config.fetchTimeoutMs, userAgent: config.userAgent, summaryMaxChars: config.summaryMaxChars },
   }));

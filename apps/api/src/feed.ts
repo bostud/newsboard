@@ -2,10 +2,11 @@
 // нові пости для лайв-стріму — з каналу подій. Індексу в пам’яті API не тримає, тож пам’ять
 // і час відповіді не залежать від кількості постів у вікні.
 import {
-  classify, DEFAULT_THRESHOLDS, ORIGINAL_MAX_SCORE, spreadTree, STORY_MIN_SCORE, traceOrigin,
-  type OriginStep, type OriginTrace, type Post, type PostGraph, type PostLink, type PostSpread, type ReactionThresholds, type RelatedPost,
+  classify, DEFAULT_THRESHOLDS, ORIGINAL_MAX_SCORE, pairCloseness, spreadTree, STORY_MIN_SCORE, traceOrigin,
+  type OriginStep, type OriginTrace, type Post, type PostGraph, type PostLink, type PostSpread, type ProviderAffinity,
+  type ReactionThresholds, type RelatedPost,
 } from '@news/core';
-import type { Repo } from './repo';
+import type { Period, Repo } from './repo';
 import type { PostBus } from './bus';
 
 type Listener = (posts: Post[]) => void;
@@ -32,7 +33,7 @@ const ORIGIN_ROUNDS = 3;
 const SPREAD_CONCURRENCY = 4;
 const SPREAD_CACHE_MAX = 2000;
 
-interface GraphQuery { providerIds?: string[] | null; sameProvider?: boolean; minScore?: number }
+interface GraphQuery extends Period { providerIds?: string[] | null; sameProvider?: boolean; minScore?: number }
 
 const newestFirst = (a: Post, b: Post) => b.publishedAt.localeCompare(a.publishedAt);
 
@@ -94,11 +95,11 @@ export class FeedService {
    * постів (на кожному кроці — до limit найсхожіших на пост); між зібраними постами — усі зв’язки.
    * Один запит до сховища на рівень обходу.
    */
-  async neighborhood(center: Post, { depth = 2, maxNodes = 150, providerIds = null, sameProvider = false, minScore = this.minScore }: GraphQuery & { depth?: number; maxNodes?: number } = {}): Promise<PostGraph> {
+  async neighborhood(center: Post, { depth = 2, maxNodes = 150, providerIds = null, sameProvider = false, minScore = this.minScore, since = null, until = null }: GraphQuery & { depth?: number; maxNodes?: number } = {}): Promise<PostGraph> {
     const seen = new Map([[center.id, center]]);
     let frontier = [center.id];
     for (let level = 0; level < depth && frontier.length && seen.size < maxNodes; level++) {
-      const rows = await this.repo.neighbours(frontier, { providerIds, sameProvider, minScore, limit: this.limit });
+      const rows = await this.repo.neighbours(frontier, { providerIds, sameProvider, minScore, limit: this.limit, since, until });
       const by = new Map<string, Post[]>();
       for (const r of rows) by.set(r.center, [...(by.get(r.center) ?? []), r.post]);
       const next: string[] = [];
@@ -112,6 +113,19 @@ export class FeedService {
     }
     const posts = [...seen.values()].sort(newestFirst);
     return { posts, links: await this.links(posts, { sameProvider, minScore }) };
+  }
+
+  /**
+   * Близькість джерел за період: для кожної пари — зведення зв’язків між їхніми дописами (обидва за період)
+   * і близькість 0–1 — частка дописів обох джерел, що мають споріднений допис в іншому.
+   */
+  async providerAffinity({ providerIds, since, until, minScore = this.minScore }: { providerIds: string[] | null; since: string; until: string; minScore?: number }): Promise<ProviderAffinity> {
+    const { posts, pairs } = await this.repo.providerAffinity({ providerIds, since, until, minScore });
+    const counts = Object.fromEntries((providerIds ?? Object.keys(posts)).map(id => [id, posts[id] ?? 0]));
+    return {
+      since, until, posts: counts,
+      pairs: pairs.map(r => ({ ...r, closeness: pairCloseness(r.aLinked, r.bLinked, posts[r.a] ?? 0, posts[r.b] ?? 0) })),
+    };
   }
 
   /**

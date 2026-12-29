@@ -146,6 +146,75 @@ describe('воркер', () => {
     expect(backoffMs(1, m, max, 10 * max)).toBe(max);
   });
 
+  it('черга: одночасно обробляється не більше concurrency джерел, разом із записом', async () => {
+    const { repo, ingestor } = setup();
+    let active = 0, peak = 0;
+    const step = async () => { peak = Math.max(peak, active); await new Promise(r => setTimeout(r, 2)); };
+    vi.spyOn(ingestor, 'ingest').mockImplementation(async () => { await step(); active--; return []; });
+    const providers = Array.from({ length: 20 }, (_, i) => ({ id: `s${i}` })) as Provider[];
+    const poll = startPolling(ingestor, repo, providers, {
+      intervalMs: 60_000, concurrency: 3, log: quiet,
+      load: async () => { active++; await step(); return { posts: [], notModified: false, cache: {} }; },
+    });
+    await poll.first;
+    poll.stop();
+    expect(peak).toBe(3);
+    expect(Object.values(poll.status).every(s => s.ok)).toBe(true);
+  });
+
+  it('опитуються лише джерела з дашбордів; додане — після перевірки, прибране — більше ні', async () => {
+    vi.useFakeTimers();
+    try {
+      const { repo, ingestor } = setup();
+      const calls: Record<string, number> = {};
+      let ids = ['pravda'], fail = false;
+      const poll = startPolling(ingestor, repo, [{ id: 'pravda' }, { id: 'nv' }, { id: 'npr' }] as Provider[], {
+        intervalMs: 60_000, concurrency: 3, jitter: 0, activeEveryMs: 15_000, log: quiet,
+        active: async () => { if (fail) throw new Error('db down'); return new Set(ids); },
+        load: async (p, cache) => { calls[p.id] = (calls[p.id] ?? 0) + 1; return { posts: [], notModified: true, cache }; },
+      });
+      await poll.first;
+      expect(calls).toEqual({ pravda: 1 });
+      ids = ['pravda', 'nv'];
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(calls).toEqual({ pravda: 1, nv: 1 });
+      // база недоступна — діє останній відомий перелік
+      fail = true;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(calls).toEqual({ pravda: 2, nv: 2 });
+      fail = false; ids = ['nv'];
+      await vi.advanceTimersByTimeAsync(180_000);
+      expect(calls.pravda).toBe(2);
+      expect(calls.nv).toBe(5);
+      expect(calls.npr).toBeUndefined();
+      poll.stop();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('власний інтервал джерела: рідше за загальний, але не частіше', async () => {
+    vi.useFakeTimers();
+    try {
+      const { repo, ingestor } = setup();
+      const calls: Record<string, number> = {};
+      const providers = [{ id: 'pravda' }, { id: 'suspilne', pollMinutes: 15 }, { id: 'nv', pollMinutes: 15 }, { id: 'npr', pollMinutes: 1 }] as Provider[];
+      const poll = startPolling(ingestor, repo, providers, {
+        intervalMs: 3 * 60_000, concurrency: 4, jitter: 0, maxBackoffMs: 60 * 60_000, log: quiet,
+        load: async (p, cache) => {
+          calls[p.id] = (calls[p.id] ?? 0) + 1;
+          if (p.id === 'nv') throw new FeedHttpError(403, null, 'nv');
+          return { posts: [], notModified: true, cache };
+        },
+      });
+      await poll.first;
+      await vi.advanceTimersByTimeAsync(15 * 60_000);
+      expect(calls).toEqual({ pravda: 6, suspilne: 2, nv: 2, npr: 6 });
+      // після другої відмови пауза подвоюється від власного інтервалу
+      const st = (await repo.providerStatus()).nv;
+      expect(Date.parse(st.nextRun!) - Date.parse(st.lastRun!)).toBe(30 * 60_000);
+      poll.stop();
+    } finally { vi.useRealTimers(); }
+  });
+
   it('опитування: власний розклад джерел, пауза після збоїв, незмінені стрічки не зберігаються', async () => {
     vi.useFakeTimers();
     try {

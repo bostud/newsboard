@@ -6,6 +6,10 @@ export interface Provider {
   /** Адреса RSS / Atom / RDF стрічки */
   url: string;
   site: string;
+  /** Адреса іконки, якщо на сайті немає /favicon.ico */
+  icon?: string;
+  /** Опитувати не частіше, ніж раз на стільки хвилин (якщо це довше за POLL_MINUTES) */
+  pollMinutes?: number;
   lang: Lang;
   country: string;
   kind: 'rss';

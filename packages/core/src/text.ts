@@ -92,6 +92,7 @@ export function guessLang(s: string, fallback: string): string {
   const cyr = (s.match(/[Ѐ-ӿ]/g) ?? []).length;
   const lat = (s.match(/[A-Za-z]/g) ?? []).length;
   if (cyr > lat) return /[іїєґ]/i.test(s) ? 'uk' : fallback === 'uk' ? 'uk' : 'ru';
-  if (lat > 0) return 'en';
+  // латинка: мова стрічки (німецька, польська…); для української чи російської стрічки — англійська
+  if (lat > 0) return fallback === 'uk' || fallback === 'ru' ? 'en' : fallback;
   return fallback;
 }

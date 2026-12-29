@@ -10,7 +10,9 @@ import { ProviderIcon } from './ProviderIcon';
 const ORDER: ReactionType[] = ['repeat', 'retell', 'distortion', 'refute', 'reaction', 'similar'];
 
 /** Панель «Як це поширюється»: хто ще опублікував схоже і як саме відреагував. Оновлюється з інтервалом NEXT_PUBLIC_RELATED_REFRESH_SECONDS. */
-export function RelatedPanel({ postId, onClose, onSpread }: { postId: string; onClose: () => void; onSpread?: (postId: string) => void }) {
+export function RelatedPanel({ postId, onClose, onSpread, onGraph }: {
+  postId: string; onClose: () => void; onSpread?: (postId: string) => void; onGraph?: (postId: string) => void;
+}) {
   const { byId, meta } = useData();
   const [data, setData] = useState<{ post: Post; related: RelatedPost[] } | null>(null);
   const [error, setError] = useState(false);
@@ -37,7 +39,12 @@ export function RelatedPanel({ postId, onClose, onSpread }: { postId: string; on
       {data && (
         <>
           <PostCard post={data.post} />
-          {onSpread && <p><button className="btn" onClick={() => onSpread(data.post.id)}>Карта поширення →</button></p>}
+          {(onSpread || onGraph) && (
+            <p className="row wrap">
+              {onSpread && <button className="btn" onClick={() => onSpread(data.post.id)}>Карта поширення →</button>}
+              {onGraph && <button className="btn" onClick={() => onGraph(data.post.id)}>Граф зв’язків →</button>}
+            </p>
+          )}
           <p className="muted small">Пошук серед усіх джерел порталу за {meta.relatedWindowHours} год. Тип реакції визначають прості правила: це оцінка системи, а не вердикт.</p>
           {data.related.length === 0 && <p>Поки що інші джерела не публікували схожого.</p>}
           {ORDER.filter(t => groups.has(t)).map(t => (
