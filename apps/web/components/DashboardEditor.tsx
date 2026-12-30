@@ -48,7 +48,8 @@ export function DashboardEditor({ source }: { source?: Dashboard | null }) {
       <label className="field">Назва
         <input value={name} onChange={e => setName(e.target.value)} placeholder="Наприклад, Енергетика" maxLength={meta.limits.dashboardNameMax} />
       </label>
-      <label className="check"><input type="checkbox" checked={isPublic} onChange={e => setPublic(e.target.checked)} /> Показувати на порталі іншим користувачам</label>
+      <label className="check"><input type="checkbox" checked={isPublic} onChange={e => setPublic(e.target.checked)} /> Зробити публічним: інші користувачі побачать його на порталі та в рейтингу, зможуть оцінити й скопіювати</label>
+      {source?.rating && !editing && !source.rating.mine?.copied && <p className="muted small">Коли збережете копію, оригінал автоматично отримає від вас 5 зірочок (1 бал).</p>}
       <h2>Провайдери <span className="muted small">обрано {chosen.length}</span></h2>
       <div className="row wrap provider-search">
         <input type="search" className="search" value={q} onChange={e => setQ(e.target.value)}

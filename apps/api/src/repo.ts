@@ -2,7 +2,7 @@
 // Пости і зв’язки пише воркер, API лише читає (крім дашбордів).
 import { createHash, randomUUID } from 'node:crypto';
 import type pg from 'pg';
-import type { Catcher, CatcherInput, Dashboard, Post, Provider, ScoredLink } from '@news/core';
+import type { Catcher, CatcherInput, Dashboard, DashboardRating, Post, Provider, ProviderRating, ScoredLink } from '@news/core';
 
 export interface ListQuery {
   providerIds?: string[] | null; limit?: number; before?: string | null;
@@ -67,10 +67,18 @@ export interface Repo {
   dashboardProviderIds(): Promise<string[]>;
   listDashboards(ownerToken: string | null): Promise<Dashboard[]>;
   getDashboard(id: string, ownerToken: string | null): Promise<Dashboard | null>;
+  /** Копія чужого публічного дашборда (forkedFrom) одразу дає йому 5 зірочок від того, хто копіює. */
   createDashboard(input: DashboardInput, ownerToken: string): Promise<Dashboard>;
   updateDashboard(id: string, input: DashboardInput, ownerToken: string): Promise<Dashboard | null>;
-  /** Разом із дашбордом зникають і всі його ловці. */
+  /** Разом із дашбордом зникають і всі його ловці та оцінки. */
   deleteDashboard(id: string, ownerToken: string): Promise<boolean>;
+
+  /** Публічні дашборди користувачів, найвищий рейтинг першим; author — лише цього автора (Dashboard.authorId). */
+  topDashboards(ownerToken: string | null, author?: string | null): Promise<Dashboard[]>;
+  /** Оцінка чужого публічного дашборда (0–5 зірочок); оцінку того, хто вже скопіював, не змінює. */
+  rateDashboard(id: string, stars: number, ownerToken: string): Promise<Dashboard | null>;
+  /** Провайдери, додані до дашбордів користувачів, найвищий рейтинг першим. */
+  topProviders(): Promise<ProviderRating[]>;
 
   /** Ловці власника токена на цьому дашборді, у порядку створення. */
   listCatchers(dashboardId: string, ownerToken: string): Promise<Catcher[]>;
@@ -81,6 +89,11 @@ export interface Repo {
 }
 
 export const hashToken = (t: string) => createHash('sha256').update(t).digest('hex');
+/** Публічний ідентифікатор автора — початок хешу його токена: токен із нього не відновити, прав він не дає. */
+const AUTHOR_ID_LENGTH = 12;
+const authorId = (ownerHash: string) => ownerHash.slice(0, AUTHOR_ID_LENGTH);
+/** 5 зірочок = 1 бал */
+export const MAX_STARS = 5;
 const newId = () => randomUUID().replace(/-/g, '').slice(0, 12);
 
 // ---------- PostgreSQL ----------
@@ -96,7 +109,15 @@ const byScore = (a: { score: number; post: Post }, b: { score: number; post: Pos
 const toDashboard = (r: any, ownerHash: string | null): Dashboard => ({
   id: r.id, name: r.name, providers: r.providers, isPublic: r.is_public, isPreset: false,
   forkedFrom: r.forked_from, createdAt: new Date(r.created_at).toISOString(), mine: ownerHash != null && r.owner_hash === ownerHash,
+  authorId: authorId(r.owner_hash),
+  rating: { points: r.stars_sum / MAX_STARS, votes: r.votes, copies: r.copies, mine: r.my_stars == null ? null : { stars: r.my_stars, copied: r.my_copied } },
 });
+/** Дашборди (d) з рейтингом і оцінкою того, хто запитує; $1 — його хеш або null */
+const DASHBOARDS = `SELECT d.*, r.stars_sum, r.votes, r.copies, m.stars AS my_stars, m.copied AS my_copied
+  FROM dashboards d
+  CROSS JOIN LATERAL (SELECT coalesce(sum(stars), 0)::int AS stars_sum, count(*)::int AS votes, (count(*) FILTER (WHERE copied))::int AS copies
+                      FROM dashboard_ratings WHERE dashboard_id = d.id) r
+  LEFT JOIN dashboard_ratings m ON m.dashboard_id = d.id AND m.owner_hash = $1::text`;
 
 const toCatcher = (r: any): Catcher => ({
   id: r.id, dashboardId: r.dashboard_id, name: r.name, kind: r.kind, query: r.query, minCount: r.min_count,
@@ -275,30 +296,32 @@ export class PgRepo implements Repo {
   async listDashboards(ownerToken: string | null) {
     const h = ownerToken ? hashToken(ownerToken) : null;
     const { rows } = await this.pool.query(
-      `SELECT * FROM dashboards WHERE is_public OR owner_hash = $1 ORDER BY created_at DESC LIMIT $2`, [h, this.dashboardsLimit]);
+      `${DASHBOARDS} WHERE d.is_public OR d.owner_hash = $1 ORDER BY d.created_at DESC LIMIT $2`, [h, this.dashboardsLimit]);
     return rows.map(r => toDashboard(r, h));
   }
 
   async getDashboard(id: string, ownerToken: string | null) {
     const h = ownerToken ? hashToken(ownerToken) : null;
-    const { rows } = await this.pool.query(`SELECT * FROM dashboards WHERE id = $1 AND (is_public OR owner_hash = $2)`, [id, h]);
+    const { rows } = await this.pool.query(`${DASHBOARDS} WHERE d.id = $2 AND (d.is_public OR d.owner_hash = $1)`, [h, id]);
     return rows[0] ? toDashboard(rows[0], h) : null;
   }
 
   async createDashboard(input: DashboardInput, ownerToken: string) {
-    const h = hashToken(ownerToken);
-    const { rows } = await this.pool.query(
-      `INSERT INTO dashboards (id, name, providers, is_public, owner_hash, forked_from) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
-      [newId(), input.name, input.providers, input.isPublic, h, input.forkedFrom ?? null]);
-    return toDashboard(rows[0], h);
+    const id = newId();
+    await this.pool.query(
+      `WITH d AS (INSERT INTO dashboards (id, name, providers, is_public, owner_hash, forked_from) VALUES ($1,$2,$3,$4,$5::text,$6::text))
+       INSERT INTO dashboard_ratings (dashboard_id, owner_hash, stars, copied)
+       SELECT id, $5::text, ${MAX_STARS}, true FROM dashboards WHERE id = $6::text AND is_public AND owner_hash <> $5::text
+       ON CONFLICT (dashboard_id, owner_hash) DO UPDATE SET stars = ${MAX_STARS}, copied = true, updated_at = now()`,
+      [id, input.name, input.providers, input.isPublic, hashToken(ownerToken), input.forkedFrom ?? null]);
+    return (await this.getDashboard(id, ownerToken))!;
   }
 
   async updateDashboard(id: string, input: DashboardInput, ownerToken: string) {
-    const h = hashToken(ownerToken);
-    const { rows } = await this.pool.query(
-      `UPDATE dashboards SET name=$3, providers=$4, is_public=$5, updated_at=now() WHERE id=$1 AND owner_hash=$2 RETURNING *`,
-      [id, h, input.name, input.providers, input.isPublic]);
-    return rows[0] ? toDashboard(rows[0], h) : null;
+    const { rowCount } = await this.pool.query(
+      `UPDATE dashboards SET name=$3, providers=$4, is_public=$5, updated_at=now() WHERE id=$1 AND owner_hash=$2`,
+      [id, hashToken(ownerToken), input.name, input.providers, input.isPublic]);
+    return rowCount ? this.getDashboard(id, ownerToken) : null;
   }
 
   async deleteDashboard(id: string, ownerToken: string) {
@@ -307,6 +330,30 @@ export class PgRepo implements Repo {
             c AS (DELETE FROM catchers WHERE dashboard_id IN (SELECT id FROM d))
        SELECT id FROM d`, [id, hashToken(ownerToken)]);
     return rows.length > 0;
+  }
+
+  async topDashboards(ownerToken: string | null, author: string | null = null) {
+    const h = ownerToken ? hashToken(ownerToken) : null;
+    const { rows } = await this.pool.query(
+      `${DASHBOARDS} WHERE d.is_public AND ($3::text IS NULL OR left(d.owner_hash, ${AUTHOR_ID_LENGTH}) = $3)
+       ORDER BY r.stars_sum DESC, r.copies DESC, d.created_at DESC LIMIT $2`, [h, this.dashboardsLimit, author]);
+    return rows.map(r => toDashboard(r, h));
+  }
+
+  async rateDashboard(id: string, stars: number, ownerToken: string) {
+    await this.pool.query(
+      `INSERT INTO dashboard_ratings (dashboard_id, owner_hash, stars)
+       SELECT id, $2::text, $3::smallint FROM dashboards WHERE id = $1 AND is_public AND owner_hash <> $2::text
+       ON CONFLICT (dashboard_id, owner_hash) DO UPDATE SET stars = excluded.stars, updated_at = now() WHERE NOT dashboard_ratings.copied`,
+      [id, hashToken(ownerToken), stars]);
+    return this.getDashboard(id, ownerToken);
+  }
+
+  async topProviders() {
+    const { rows } = await this.pool.query(
+      `SELECT p.id, count(DISTINCT d.owner_hash)::int AS points, count(DISTINCT d.id)::int AS dashboards
+       FROM dashboards d, unnest(d.providers) AS p(id) GROUP BY p.id ORDER BY points DESC, dashboards DESC, p.id`);
+    return rows.map((r): ProviderRating => ({ id: r.id, points: r.points, dashboards: r.dashboards }));
   }
 
   async listCatchers(dashboardId: string, ownerToken: string) {
@@ -339,14 +386,17 @@ export class PgRepo implements Repo {
 }
 
 // ---------- У пам'яті ----------
-interface StoredDashboard extends Dashboard { ownerHash: string }
+interface StoredDashboard extends Omit<Dashboard, 'rating' | 'authorId'> { ownerHash: string }
 interface StoredCatcher extends Catcher { ownerHash: string }
+interface Vote { stars: number; copied: boolean }
 const viewCatcher = ({ ownerHash, ...c }: StoredCatcher): Catcher => c;
 
 export class MemoryRepo implements Repo {
   posts = new Map<string, Post>();
   dashboards = new Map<string, StoredDashboard>();
   catchers = new Map<string, StoredCatcher>();
+  /** id дашборда → хеш власника токена → оцінка */
+  ratings = new Map<string, Map<string, Vote>>();
   links = new Map<string, ScoredLink>();
   linked = new Set<string>();
   status: Record<string, ProviderStatus> = {};
@@ -451,7 +501,26 @@ export class MemoryRepo implements Repo {
 
   private view(d: StoredDashboard, h: string | null): Dashboard {
     const { ownerHash, ...rest } = d;
-    return { ...rest, mine: h != null && ownerHash === h };
+    return { ...rest, mine: h != null && ownerHash === h, authorId: authorId(ownerHash), rating: this.rating(d.id, h) };
+  }
+
+  private rating(id: string, h: string | null): DashboardRating {
+    const votes = this.ratings.get(id) ?? new Map<string, Vote>();
+    const all = [...votes.values()];
+    const mine = h != null ? votes.get(h) : undefined;
+    return {
+      points: all.reduce((sum, v) => sum + v.stars, 0) / MAX_STARS, votes: all.length, copies: all.filter(v => v.copied).length,
+      mine: mine ? { ...mine } : null,
+    };
+  }
+
+  /** Чужий публічний дашборд: лише такі можна оцінити */
+  private vote(id: string, h: string, v: Vote) {
+    const d = this.dashboards.get(id);
+    if (!d?.isPublic || d.ownerHash === h) return;
+    const votes = this.ratings.get(id) ?? new Map<string, Vote>();
+    if (v.copied || !votes.get(h)?.copied) votes.set(h, v);
+    this.ratings.set(id, votes);
   }
 
   async dashboardProviderIds() { return [...new Set([...this.dashboards.values()].flatMap(d => d.providers))]; }
@@ -473,6 +542,7 @@ export class MemoryRepo implements Repo {
     const d: StoredDashboard = { id: newId(), name: input.name, providers: input.providers, isPublic: input.isPublic,
       isPreset: false, forkedFrom: input.forkedFrom ?? null, createdAt: new Date().toISOString(), ownerHash: h };
     this.dashboards.set(d.id, d);
+    if (d.forkedFrom) this.vote(d.forkedFrom, h, { stars: MAX_STARS, copied: true });
     return this.view(d, h);
   }
 
@@ -488,7 +558,30 @@ export class MemoryRepo implements Repo {
     const d = this.dashboards.get(id);
     if (!d || d.ownerHash !== hashToken(ownerToken)) return false;
     for (const c of this.catchers.values()) if (c.dashboardId === id) this.catchers.delete(c.id);
+    this.ratings.delete(id);
     return this.dashboards.delete(id);
+  }
+
+  async topDashboards(ownerToken: string | null, author: string | null = null) {
+    const h = ownerToken ? hashToken(ownerToken) : null;
+    return [...this.dashboards.values()].filter(d => d.isPublic && (author === null || authorId(d.ownerHash) === author)).map(d => ({ ...this.view(d, h), rating: this.rating(d.id, h) }))
+      .sort((a, b) => b.rating.points - a.rating.points || b.rating.copies - a.rating.copies || b.createdAt.localeCompare(a.createdAt));
+  }
+
+  async rateDashboard(id: string, stars: number, ownerToken: string) {
+    this.vote(id, hashToken(ownerToken), { stars, copied: false });
+    return this.getDashboard(id, ownerToken);
+  }
+
+  async topProviders() {
+    const acc = new Map<string, { owners: Set<string>; dashboards: number }>();
+    for (const d of this.dashboards.values()) for (const id of d.providers) {
+      const cur = acc.get(id) ?? { owners: new Set<string>(), dashboards: 0 };
+      cur.owners.add(d.ownerHash); cur.dashboards++;
+      acc.set(id, cur);
+    }
+    return [...acc].map(([id, a]): ProviderRating => ({ id, points: a.owners.size, dashboards: a.dashboards }))
+      .sort((a, b) => b.points - a.points || b.dashboards - a.dashboards || a.id.localeCompare(b.id));
   }
 
   async listCatchers(dashboardId: string, ownerToken: string) {

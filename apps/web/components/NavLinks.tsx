@@ -9,6 +9,7 @@ export function NavLinks() {
     <nav>
       {link('/', 'Портал', path === '/' || path.startsWith('/dashboards'))}
       {link('/providers', 'Провайдери', path.startsWith('/providers'))}
+      {link('/ratings', 'Рейтинги', path.startsWith('/ratings') || path.startsWith('/authors'))}
     </nav>
   );
 }
