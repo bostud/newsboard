@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { eventMentions, GENERAL_GROUP, groupByHour, groupByMentions, personMentions, type Post } from '../src';
+import { eventMentions, GENERAL_GROUP, groupByHour, groupByMentions, mentionShares, personMentions, type Post } from '../src';
 
 const names = (s: string) => personMentions(s).map(m => m.name);
 const events = (s: string) => eventMentions(s).map(m => m.id);
@@ -49,6 +49,14 @@ describe('groupByMentions', () => {
     expect(g.map(x => [x.id, x.posts.map(p => p.id)])).toEqual([['trump', ['b', 'a']], ['putin', ['a']], [GENERAL_GROUP, ['e', 'd', 'c']]]);
     expect(g[2].name).toBe('Загальне');
     expect(groupByMentions([], () => [])).toEqual([]);
+  });
+});
+
+describe('mentionShares', () => {
+  it('частка дописів зі згадкою; повтор в одному дописі — один раз', () => {
+    const posts = ['Трамп і Путін', 'Трамп, ще раз Трамп', 'Погода', 'Дощ'].map((title, i) => ({ id: String(i), title }) as Post);
+    expect(mentionShares(posts, p => personMentions(p.title))).toEqual([{ id: 'trump', posts: 2, share: 0.5 }, { id: 'putin', posts: 1, share: 0.25 }]);
+    expect(mentionShares([], () => [])).toEqual([]);
   });
 });
 

@@ -10,7 +10,7 @@ interface Data {
 }
 const empty: Data = {
   providers: [], byId: {}, error: null, ready: false, reloadProviders: () => {},
-  meta: { reactions: {}, places: [], relatedWindowHours: 48, limits: { dashboardNameMax: 80, dashboardMaxProviders: 50, postsMaxLimit: 1000, postsMultiRangeMinutes: 30 } },
+  meta: { reactions: {}, places: [], relatedWindowHours: 48, limits: { dashboardNameMax: 80, dashboardMaxProviders: 50, catchersMax: 30, postsMaxLimit: 1000, postsMultiRangeMinutes: 30 } },
 };
 const Ctx = createContext<Data>(empty);
 
@@ -43,3 +43,6 @@ export const countryName = (code: string) => { try { return regions.of(code) ?? 
 export const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' });
 export const fmtDate = (iso: string) => new Date(iso).toLocaleDateString('uk-UA', { day: 'numeric', month: 'long', year: 'numeric' });
 export const fmtDateTime = (iso: string) => new Date(iso).toLocaleString('uk-UA', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const percent = new Intl.NumberFormat('uk-UA', { style: 'percent', maximumFractionDigits: 1 });
+/** Частка 0–1 як відсоток; ненульова, але дрібна — «<0,1 %», а не «0 %» */
+export const fmtShare = (x: number) => (x > 0 && x < 0.001 ? `<${percent.format(0.001)}` : percent.format(x));

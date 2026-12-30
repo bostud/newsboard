@@ -1,5 +1,5 @@
 'use client';
-// Спільна рамка «Карти», «Персон» (P2P) і «Подій» (P2E): період, дописи за нього, групи за згадками,
+// Спільна рамка «Карти», «Персон» (P2P), «Подій» (P2E) і моніторингу (P2T): період, дописи за нього, групи за згадками,
 // вузли, що пульсують, і легенда джерел. Перемикання між цими вкладками не завантажує дописи знову.
 import dynamic from 'next/dynamic';
 import { useMemo, useRef } from 'react';
@@ -8,14 +8,16 @@ import { GENERAL_GROUP, groupByMentions, type Mention } from '@news/core/groups'
 import { personMentions } from '@news/core/persons';
 import { useData } from '@/lib/data';
 import { usePref } from '@/lib/hooks';
+import { useMonitor } from '@/lib/monitor';
 import { useJustArrived, useRecentPosts } from '@/lib/recent';
 import type { Post } from '@/lib/types';
 import { MentionsGraph } from './MentionsGraph';
+import { MonitorView } from './MonitorView';
 import { ProvidersLegend } from './ProvidersLegend';
 
 const MapView = dynamic(() => import('./MapView'), { ssr: false, loading: () => <p className="muted">Завантаження карти…</p> });
 
-export type RecentKind = 'map' | 'persons' | 'events';
+export type RecentKind = 'map' | 'persons' | 'events' | 'topics';
 
 /** Періоди, год */
 const HOURS = [48, 24, 12, 6, 3, 1] as const;
@@ -23,10 +25,11 @@ const plural = new Intl.PluralRules('uk');
 const HOUR_WORD: Partial<Record<Intl.LDMLPluralRule, string>> = { one: 'година', few: 'години' };
 const hoursLabel = (h: number) => `${h} ${HOUR_WORD[plural.select(h)] ?? 'годин'}`;
 
-const MENTIONS_TITLE: Record<RecentKind, string> = { map: 'Локації', persons: 'Персони', events: 'Події' };
+const MENTIONS_TITLE: Record<RecentKind, string> = { map: 'Локації', persons: 'Персони', events: 'Події', topics: 'Теми' };
 
-export function RecentView({ kind, providers, livePosts, arrivals, onOpen, onSpread, onGraph }: {
+export function RecentView({ kind, dashboardId, providers, livePosts, arrivals, onOpen, onSpread, onGraph }: {
   kind: RecentKind;
+  dashboardId: string;
   providers: string[];
   /** Пости, що вже є на сторінці (початкова стрічка + лайв-стрім) */
   livePosts: Post[];
@@ -40,10 +43,12 @@ export function RecentView({ kind, providers, livePosts, arrivals, onOpen, onSpr
   const [hours, setHours] = usePref<number>('recent.hours', 48, HOURS);
   const { posts, loading, failed, truncated } = useRecentPosts(providers, livePosts, hours);
   const arrived = useJustArrived(arrivals);
+  const monitor = useMonitor(dashboardId, kind === 'topics', posts);
 
   // текст допису не змінюється, тож розбираємо кожен лише раз
   const cache = useRef({ persons: new Map<string, Mention[]>(), events: new Map<string, Mention[]>() });
   const mentionsOf = useMemo(() => {
+    if (kind === 'topics') return monitor.mentionsOf;
     if (kind === 'map') {
       const names = new Map(meta.places.map(p => [p.id, p.name]));
       return (p: Post): Mention[] => p.locations.filter(id => names.has(id)).map(id => ({ id, name: names.get(id)!, sure: true }));
@@ -54,7 +59,7 @@ export function RecentView({ kind, providers, livePosts, arrivals, onOpen, onSpr
       if (!found) seen.set(p.id, found = find(`${p.title}. ${p.summary}`));
       return found;
     };
-  }, [kind, meta.places]);
+  }, [kind, meta.places, monitor.mentionsOf]);
 
   const groups = useMemo(() => groupByMentions(posts, mentionsOf), [posts, mentionsOf]);
   const nameOf = useMemo(() => new Map(groups.map(g => [g.id, g.name])), [groups]);
@@ -64,7 +69,7 @@ export function RecentView({ kind, providers, livePosts, arrivals, onOpen, onSpr
 
   const legend = (
     <ProvidersLegend providers={providers} posts={posts} period={hoursLabel(hours)} title={MENTIONS_TITLE[kind]}
-      mentionsOf={p => mentionsOf(p).map(m => nameOf.get(m.id) ?? m.name)} />
+      mentionsOf={mentionsOf} nameOf={nameOf} />
   );
 
   return (
@@ -84,6 +89,8 @@ export function RecentView({ kind, providers, livePosts, arrivals, onOpen, onSpr
       </div>
       {kind === 'map'
         ? <MapView posts={posts} pulsing={pulsing} legend={legend} onSpread={onSpread} onGraph={onGraph} />
+        : kind === 'topics'
+        ? <MonitorView monitor={monitor} posts={posts} period={hoursLabel(hours)} groups={groups} pulsing={pulsing} legend={legend} resetKey={hours} onOpen={onOpen} onGraph={onGraph} />
         : <MentionsGraph key={kind} kind={kind} groups={groups} pulsing={pulsing} legend={legend} resetKey={hours} onOpen={onOpen} onGraph={onGraph} />}
     </>
   );

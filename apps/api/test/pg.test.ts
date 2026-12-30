@@ -112,6 +112,26 @@ describe.skipIf(!url)('PgRepo (PostgreSQL)', () => {
     await listener.close();
   });
 
+  it('ловці: власник, ліміт, зміна, видалення разом із дашбордом', async () => {
+    const [me, other] = ['owner-token-aaaaaaaa', 'owner-token-bbbbbbbb'];
+    const input = { name: 'Дрони', kind: 'context' as const, query: 'дрон', minCount: 3, color: '#e11d48', background: '#101828' };
+    const d = await repo.createDashboard({ name: 'A', providers: ['pravda'], isPublic: true }, me);
+    const c = (await repo.createCatcher(d.id, input, me, 2))!;
+    expect(c).toMatchObject({ ...input, dashboardId: d.id });
+    await repo.createCatcher(d.id, { ...input, name: 'Другий' }, me, 2);
+    expect(await repo.createCatcher(d.id, input, me, 2)).toBeNull();
+    expect(await repo.createCatcher(d.id, input, other, 2)).not.toBeNull();
+    expect((await repo.listCatchers(d.id, me)).map(x => x.name)).toEqual(['Дрони', 'Другий']);
+    expect(await repo.updateCatcher(c.id, input, other)).toBeNull();
+    expect(await repo.updateCatcher(c.id, { ...input, background: null }, me)).toEqual({ ...c, background: null });
+    expect(await repo.deleteCatcher(c.id, other)).toBe(false);
+    // чужа спроба видалити дашборд ловців не чіпає
+    expect(await repo.deleteDashboard(d.id, other)).toBe(false);
+    expect(await repo.listCatchers(d.id, me)).toHaveLength(2);
+    expect(await repo.deleteDashboard(d.id, me)).toBe(true);
+    expect([...await repo.listCatchers(d.id, me), ...await repo.listCatchers(d.id, other)]).toEqual([]);
+  });
+
   it('дашборди: власник, публічність', async () => {
     const d = await repo.createDashboard({ name: 'A', providers: ['pravda'], isPublic: false }, 'owner-token-aaaaaaaa');
     expect(await repo.getDashboard(d.id, 'owner-token-bbbbbbbb')).toBeNull();

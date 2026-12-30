@@ -264,3 +264,58 @@ describe('дашборди', () => {
     expect((await app.inject({ method: 'DELETE', url: `/api/dashboards/${id}`, headers: h(TOKEN) })).statusCode).toBe(204);
   });
 });
+
+describe('ловці', () => {
+  const h = (t: string) => ({ 'x-owner-token': t });
+  const url = '/api/dashboards/preset-ua/catchers';
+  const body = { name: 'Дрони', kind: 'context', query: 'дрон, шахед', minCount: 3, color: '#e11d48', background: '#101828' };
+  const post = (payload: object, token = TOKEN, u = url) => app.inject({ method: 'POST', url: u, headers: h(token), payload });
+
+  it('створення на готовому дашборді; бачить лише власник', async () => {
+    expect((await app.inject({ method: 'POST', url, payload: body })).statusCode).toBe(401);
+    expect((await app.inject(url)).statusCode).toBe(401);
+    const made = await post(body);
+    expect(made.statusCode).toBe(201);
+    expect(made.json()).toMatchObject({ ...body, dashboardId: 'preset-ua' });
+    expect(made.json()).not.toHaveProperty('ownerHash');
+    expect((await app.inject({ url, headers: h(TOKEN) })).json()).toEqual([made.json()]);
+    expect((await app.inject({ url, headers: h(OTHER) })).json()).toEqual([]);
+  });
+
+  it('перевірка полів; поріг — лише для контексту', async () => {
+    for (const bad of [{ color: 'red' }, { color: '#fff' }, { background: 'url(x)' }, { kind: 'regex' }, { query: '' }, { query: ' , ' }, { minCount: -1 }, { minCount: 1.5 }, { query: 'а'.repeat(201) }]) {
+      expect((await post({ ...body, ...bad })).statusCode, JSON.stringify(bad)).toBe(400);
+    }
+    const p = (await post({ name: 'П', kind: 'pattern', query: 'ракет*', color: '#2563eb', minCount: 7 }, OTHER)).json();
+    expect(p).toMatchObject({ minCount: 0, background: null });
+    expect((await post(body, TOKEN, '/api/dashboards/nope/catchers')).statusCode).toBe(404);
+  });
+
+  it('зміна і видалення — лише свої', async () => {
+    const [mine] = (await app.inject({ url, headers: h(TOKEN) })).json();
+    const put = (token: string) => app.inject({ method: 'PUT', url: `/api/catchers/${mine.id}`, headers: h(token), payload: { ...body, name: 'БпЛА', background: null } });
+    expect((await put(OTHER)).statusCode).toBe(404);
+    expect((await put(TOKEN)).json()).toEqual({ ...mine, name: 'БпЛА', background: null });
+    const del = (token: string) => app.inject({ method: 'DELETE', url: `/api/catchers/${mine.id}`, headers: h(token) });
+    expect((await del(OTHER)).statusCode).toBe(404);
+    expect((await del(TOKEN)).statusCode).toBe(204);
+    expect((await del(TOKEN)).statusCode).toBe(404);
+  });
+
+  it('ліміт на дашборд', async () => {
+    const small = buildApp({ repo: new MemoryRepo(), feed, options: { catchersMax: 1 } });
+    const add = () => small.inject({ method: 'POST', url, headers: h(TOKEN), payload: body });
+    expect([(await add()).statusCode, (await add()).statusCode]).toEqual([201, 409]);
+    expect((await small.inject('/api/meta')).json().limits.catchersMax).toBe(1);
+    await small.close();
+  });
+
+  it('приватний дашборд чужому недоступний; разом із дашбордом зникають ловці', async () => {
+    const d = (await app.inject({ method: 'POST', url: '/api/dashboards', headers: h(TOKEN), payload: { name: 'D', providers: ['nv'] } })).json();
+    const u = `/api/dashboards/${d.id}/catchers`;
+    expect((await post(body, TOKEN, u)).statusCode).toBe(201);
+    expect((await post(body, OTHER, u)).statusCode).toBe(404);
+    await app.inject({ method: 'DELETE', url: `/api/dashboards/${d.id}`, headers: h(TOKEN) });
+    expect(await repo.listCatchers(d.id, TOKEN)).toEqual([]);
+  });
+});

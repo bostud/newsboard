@@ -18,7 +18,7 @@ import { StreamView, type Group } from '@/components/StreamView';
 const GraphView = dynamic(() => import('@/components/GraphView'), { ssr: false, loading: () => <p className="muted">Завантаження графа…</p> });
 const SpreadView = dynamic(() => import('@/components/SpreadView'), { ssr: false, loading: () => <p className="muted">Завантаження…</p> });
 
-type View = 'stream' | 'columns' | 'map' | 'persons' | 'events' | 'graph' | 'spread';
+type View = 'stream' | 'columns' | 'map' | 'persons' | 'events' | 'topics' | 'graph' | 'spread';
 
 export default function DashboardPage() {
   const { id } = useParams<{ id: string }>();
@@ -75,7 +75,7 @@ export default function DashboardPage() {
       </div>
       <div className="toolbar row wrap">
         <div className="seg" role="tablist">
-          {([['stream', 'Лайв-стрім'], ['columns', 'Порівняння'], ['map', 'Карта'], ['persons', 'Персони (P2P)'], ['events', 'Події (P2E)'], ['graph', 'Граф зв’язків'], ['spread', 'Поширення']] as const).map(([v, label]) => (
+          {([['stream', 'Лайв-стрім'], ['columns', 'Порівняння'], ['map', 'Карта'], ['persons', 'Персони (P2P)'], ['events', 'Події (P2E)'], ['topics', 'Моніторинг (P2T)'], ['graph', 'Граф зв’язків'], ['spread', 'Поширення']] as const).map(([v, label]) => (
             <button key={v} role="tab" aria-selected={view === v} className={view === v ? 'on' : ''} onClick={() => setView(v)}>{label}</button>
           ))}
         </div>
@@ -124,8 +124,8 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {(view === 'map' || view === 'persons' || view === 'events') && (
-        <RecentView kind={view} providers={dash.providers} livePosts={posts} arrivals={fresh} onOpen={setOpenId} onSpread={showSpread} onGraph={showGraph} />
+      {(view === 'map' || view === 'persons' || view === 'events' || view === 'topics') && (
+        <RecentView kind={view} dashboardId={dash.id} providers={dash.providers} livePosts={posts} arrivals={fresh} onOpen={setOpenId} onSpread={showSpread} onGraph={showGraph} />
       )}
       {view === 'graph' && <GraphView providers={dash.providers} feed={posts} postId={graphId} onPick={setGraphId} onSpread={showSpread} />}
       {view === 'spread' && <SpreadView posts={posts} postId={spreadId} onPick={setSpreadId} onGraph={showGraph} />}

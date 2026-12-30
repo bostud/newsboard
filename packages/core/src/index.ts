@@ -11,3 +11,4 @@ export * from './groups';
 export * from './bubbles';
 export * from './persons';
 export * from './events';
+export * from './catchers';

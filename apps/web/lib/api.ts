@@ -2,7 +2,7 @@
 import type { OriginTrace } from '@news/core/origin';
 import type { PostSpread } from '@news/core/spread';
 import type { ProviderAffinity } from '@news/core/tree';
-import type { Dashboard, Post, PostGraph, Provider, ProviderStatusLike, RelatedPost } from './types';
+import type { Catcher, CatcherInput, Dashboard, Post, PostGraph, Provider, ProviderStatusLike, RelatedPost } from './types';
 import { clientConfig } from './config';
 
 export const API_URL = clientConfig.apiUrl;
@@ -29,7 +29,7 @@ export interface Meta {
   reactions: Record<string, string>;
   places: { id: string; name: string; lat: number; lon: number }[];
   relatedWindowHours: number;
-  limits: { dashboardNameMax: number; dashboardMaxProviders: number; postsMaxLimit: number; postsMultiRangeMinutes: number };
+  limits: { dashboardNameMax: number; dashboardMaxProviders: number; catchersMax: number; postsMaxLimit: number; postsMultiRangeMinutes: number };
 }
 export interface DashboardLists { presets: Dashboard[]; mine: Dashboard[]; community: Dashboard[] }
 export interface DashboardInput { name: string; providers: string[]; isPublic: boolean; forkedFrom?: string | null }
@@ -74,5 +74,11 @@ export const api = {
   createDashboard: (d: DashboardInput) => call<Dashboard>('/api/dashboards', { method: 'POST', body: JSON.stringify(d) }),
   updateDashboard: (id: string, d: DashboardInput) => call<Dashboard>(`/api/dashboards/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(d) }),
   deleteDashboard: (id: string) => call<void>(`/api/dashboards/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /** Персональні ловці дашборда: лише свої */
+  catchers: (dashboardId: string) => call<Catcher[]>(`/api/dashboards/${encodeURIComponent(dashboardId)}/catchers`),
+  createCatcher: (dashboardId: string, c: CatcherInput) =>
+    call<Catcher>(`/api/dashboards/${encodeURIComponent(dashboardId)}/catchers`, { method: 'POST', body: JSON.stringify(c) }),
+  updateCatcher: (id: string, c: CatcherInput) => call<Catcher>(`/api/catchers/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(c) }),
+  deleteCatcher: (id: string) => call<void>(`/api/catchers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   streamUrl: (providers: string[]) => `${API_URL}/api/stream?providers=${encodeURIComponent(providers.join(','))}`,
 };
