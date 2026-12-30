@@ -80,6 +80,28 @@ export interface Dashboard {
   forkedFrom: string | null;
   createdAt: string;
   mine?: boolean;
+  /** Публічний ідентифікатор того, хто створив: однаковий у всіх його дашбордах; null — готовий дашборд */
+  authorId: string | null;
+  /** null — готовий дашборд: їх не оцінюють */
+  rating: DashboardRating | null;
+}
+
+/** Рейтинг дашборда: сума балів користувачів. Один користувач дає від 0 до 1 бала: 0–5 зірочок, крок 0,2 */
+export interface DashboardRating {
+  points: number;
+  /** Скільки користувачів оцінили (разом із тими, хто скопіював) */
+  votes: number;
+  copies: number;
+  /** Моя оцінка; copied — я скопіював дашборд, тож це завжди 5 зірочок; null — ще не оцінено */
+  mine: { stars: number; copied: boolean } | null;
+}
+
+/** Рейтинг провайдера: 1 бал за кожного користувача, який додав його хоча б до одного свого дашборда */
+export interface ProviderRating {
+  id: string;
+  points: number;
+  /** У скількох дашбордах користувачів (публічних і приватних) */
+  dashboards: number;
 }
 
 /** Як ловець шукає: патерн із «*» і «|», послідовність слів або згадування чогось понад поріг */

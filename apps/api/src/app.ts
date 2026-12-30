@@ -5,7 +5,7 @@ import {
   CATCHER_COUNT_MAX, CATCHER_QUERY_MAX, ORIGINAL_MAX_SCORE, REACTIONS, isCatcherQuery, places, presetDashboards, providerIcon, providers as allProviders,
   type CatcherInput, type Dashboard, type PostGraph, type Provider,
 } from '@news/core';
-import type { Repo } from './repo';
+import { MAX_STARS, type Repo } from './repo';
 import type { FeedService } from './feed';
 import { activeProviderIds } from './active';
 
@@ -66,7 +66,7 @@ export function buildApp(deps: { repo: Repo; feed: FeedService; options?: Partia
   const known = new Set(providers.map(p => p.id));
   // готові дашборди показують лише увімкнених провайдерів
   const PRESETS: Dashboard[] = presetDashboards
-    .map(d => ({ ...d, providers: d.providers.filter(id => known.has(id)), isPublic: true, isPreset: true, forkedFrom: null, createdAt: '2026-01-01T00:00:00.000Z' }))
+    .map(d => ({ ...d, providers: d.providers.filter(id => known.has(id)), isPublic: true, isPreset: true, forkedFrom: null, createdAt: '2026-01-01T00:00:00.000Z', authorId: null, rating: null }))
     .filter(d => d.providers.length > 0);
 
   const providerFilter = (raw: unknown): string[] | null =>
@@ -101,6 +101,12 @@ export function buildApp(deps: { repo: Repo; feed: FeedService; options?: Partia
       color: { type: 'string', pattern: HEX },
       background: { type: ['string', 'null'], pattern: HEX, default: null },
     },
+  } as const;
+  const ratingBody = {
+    type: 'object',
+    required: ['stars'],
+    additionalProperties: false,
+    properties: { stars: { type: 'integer', minimum: 0, maximum: MAX_STARS } },
   } as const;
   /** Поріг згадувань має лише контекстний фільтр */
   const catcherInput = (b: CatcherInput): CatcherInput => ({ ...b, minCount: b.kind === 'context' ? b.minCount : 0 });
@@ -276,6 +282,25 @@ export function buildApp(deps: { repo: Repo; feed: FeedService; options?: Partia
     const token = ownerToken(req);
     if (!token) return reply.code(401).send({ error: 'x-owner-token required' });
     return (await repo.deleteDashboard(req.params.id, token)) ? reply.code(204).send() : reply.code(404).send({ error: 'dashboard not found' });
+  });
+
+  // ---------- Рейтинги ----------
+  // Дашборд: сума балів користувачів, кожен дає від 0 до 1 (0–5 зірочок); копіювання — завжди 5 зірочок (repo.createDashboard).
+  // Провайдер: скільки користувачів додали його до своїх дашбордів.
+  // author — лише публічні дашборди цього автора (Dashboard.authorId)
+  app.get<{ Querystring: { author?: string } }>('/api/ratings/dashboards', async req =>
+    repo.topDashboards(ownerToken(req), typeof req.query.author === 'string' && req.query.author ? req.query.author : null));
+  app.get('/api/ratings/providers', async () => (await repo.topProviders()).filter(p => known.has(p.id)));
+
+  app.put<{ Params: { id: string }; Body: { stars: number } }>('/api/dashboards/:id/rating', { schema: { body: ratingBody } }, async (req, reply) => {
+    const token = ownerToken(req);
+    if (!token) return reply.code(401).send({ error: 'x-owner-token required' });
+    // готових дашбордів у сховищі немає, тож їх оцінити не можна
+    const d = await repo.getDashboard(req.params.id, token);
+    if (!d) return reply.code(404).send({ error: 'dashboard not found' });
+    if (d.mine) return reply.code(403).send({ error: 'own dashboard cannot be rated' });
+    if (d.rating?.mine?.copied) return reply.code(409).send({ error: `copied dashboard always has ${MAX_STARS} stars` });
+    return await repo.rateDashboard(d.id, req.body.stars, token) ?? reply.code(404).send({ error: 'dashboard not found' });
   });
 
   // ---------- Персональний моніторинг: ловці ----------

@@ -132,6 +132,46 @@ describe.skipIf(!url)('PgRepo (PostgreSQL)', () => {
     expect([...await repo.listCatchers(d.id, me), ...await repo.listCatchers(d.id, other)]).toEqual([]);
   });
 
+  it('рейтинги: зірочки, копія, порядок, провайдери, каскадне видалення', async () => {
+    const [me, other, third] = ['owner-token-aaaaaaaa', 'owner-token-bbbbbbbb', 'owner-token-cccccccc'];
+    const mk = (name: string, list: string[], token: string, extra = {}) => repo.createDashboard({ name, providers: list, isPublic: true, ...extra }, token);
+    const low = await mk('Нижчий', ['pravda', 'nv'], me);
+    const high = await mk('Вищий', ['nv'], me);
+    expect(low.rating).toEqual({ points: 0, votes: 0, copies: 0, mine: null });
+    await repo.rateDashboard(low.id, 1, other);
+    expect((await repo.rateDashboard(low.id, 3, other))!.rating).toEqual({ points: 0.6, votes: 1, copies: 0, mine: { stars: 3, copied: false } });
+    // свій дашборд оцінити не можна
+    expect((await repo.rateDashboard(low.id, 5, me))!.rating).toMatchObject({ points: 0.6, votes: 1, mine: null });
+    await repo.rateDashboard(high.id, 2, third);
+    const copy = await mk('Копія', ['nv'], other, { isPublic: false, forkedFrom: high.id });
+    expect(copy).toMatchObject({ name: 'Копія', mine: true, forkedFrom: high.id, rating: { votes: 0 } });
+    // після копіювання оцінка лишається 5 зірочок
+    expect((await repo.rateDashboard(high.id, 0, other))!.rating).toEqual({ points: 1.4, votes: 2, copies: 1, mine: { stars: 5, copied: true } });
+    // оцінку, поставлену раніше, копіювання піднімає до 5
+    const copy2 = await mk('Копія 2', ['nv'], third, { isPublic: false, forkedFrom: high.id });
+    expect((await repo.topDashboards(null)).map(d => [d.name, d.rating!.points, d.rating!.copies])).toEqual([['Вищий', 2, 2], ['Нижчий', 0.6, 0]]);
+    // автор: один ідентифікатор на всі дашборди, приватні копії у вибірку не потрапляють
+    expect([low.authorId, high.authorId === low.authorId, copy.authorId === low.authorId]).toEqual([expect.stringMatching(/^[0-9a-f]{12}$/), true, false]);
+    expect((await repo.topDashboards(null, low.authorId)).map(d => d.name)).toEqual(['Вищий', 'Нижчий']);
+    expect(await repo.topDashboards(other, copy.authorId)).toEqual([]);
+    expect(await repo.topProviders()).toEqual([{ id: 'nv', points: 3, dashboards: 4 }, { id: 'pravda', points: 1, dashboards: 1 }]);
+    // зміна дашборда рейтинг зберігає
+    expect((await repo.updateDashboard(high.id, { name: 'Вищий', providers: ['nv'], isPublic: true }, me))!.rating!.points).toBe(2);
+    for (const [d, t] of [[low, me], [high, me], [copy, other], [copy2, third]] as const) expect(await repo.deleteDashboard(d.id, t)).toBe(true);
+    expect((await pool.query('SELECT 1 FROM dashboard_ratings')).rows).toEqual([]);
+  });
+
+  it('міграція рейтингів зараховує копії, зроблені раніше', async () => {
+    const [me, other] = ['owner-token-aaaaaaaa', 'owner-token-bbbbbbbb'];
+    const d = await repo.createDashboard({ name: 'A', providers: ['pravda'], isPublic: true }, me);
+    const made = [];
+    for (const t of [other, other, me]) made.push([await repo.createDashboard({ name: 'B', providers: ['pravda'], isPublic: false, forkedFrom: d.id }, t), t] as const);
+    await pool.query(`DROP TABLE dashboard_ratings; DELETE FROM schema_migrations WHERE name = '005_dashboard_ratings.sql'`);
+    expect(await migrate(pool)).toEqual(['005_dashboard_ratings.sql']);
+    expect((await repo.getDashboard(d.id, other))!.rating).toEqual({ points: 1, votes: 1, copies: 1, mine: { stars: 5, copied: true } });
+    for (const [x, t] of [[d, me] as const, ...made]) await repo.deleteDashboard(x.id, t);
+  });
+
   it('дашборди: власник, публічність', async () => {
     const d = await repo.createDashboard({ name: 'A', providers: ['pravda'], isPublic: false }, 'owner-token-aaaaaaaa');
     expect(await repo.getDashboard(d.id, 'owner-token-bbbbbbbb')).toBeNull();
