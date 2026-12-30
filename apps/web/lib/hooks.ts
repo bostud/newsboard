@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 /** Поточний час, що оновлюється кожні everyMs мілісекунд. */
 export function useNow(everyMs: number): number {
@@ -28,4 +28,15 @@ export function usePref<T extends string | number>(key: string, initial: T, allo
 export function useBrokenIcons() {
   const [broken, setBroken] = useState<Set<string>>(() => new Set());
   return { isBroken: (id: string) => broken.has(id), markBroken: (id: string) => setBroken(b => (b.has(id) ? b : new Set(b).add(id))) };
+}
+
+/** Рейтинг із сервера; load перечитує його, лишаючи на екрані попередній. get має бути сталою функцією */
+export function useRating<T>(get: () => Promise<T[]>) {
+  const [list, setList] = useState<T[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => {
+    get().then(l => { setList(l); setError(null); }).catch(e => setError(String(e.message || e)));
+  }, [get]);
+  useEffect(load, [load]);
+  return { list, error, load };
 }

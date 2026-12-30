@@ -265,6 +265,95 @@ describe('дашборди', () => {
   });
 });
 
+describe('рейтинги', () => {
+  const h = (t: string) => ({ 'x-owner-token': t });
+  const THIRD = 'test-owner-token-0003';
+  const create = async (token: string, payload: object) =>
+    (await app.inject({ method: 'POST', url: '/api/dashboards', headers: h(token), payload: { providers: ['pravda'], isPublic: true, ...payload } })).json();
+  const rate = (id: string, stars: unknown, token?: string) =>
+    app.inject({ method: 'PUT', url: `/api/dashboards/${id}/rating`, headers: token ? h(token) : {}, payload: { stars } as object });
+  const top = async (token = TOKEN) => (await app.inject({ url: '/api/ratings/dashboards', headers: h(token) })).json();
+  const remove = (id: string, token: string) => app.inject({ method: 'DELETE', url: `/api/dashboards/${id}`, headers: h(token) });
+
+  it('оцінка 0–5 зірочок дає 0–1 бал; один користувач — одна оцінка', async () => {
+    const d = await create(TOKEN, { name: 'Оцінюваний' });
+    expect(d.rating).toEqual({ points: 0, votes: 0, copies: 0, mine: null });
+    for (const [stars, points] of [[0, 0], [1, 0.2], [2, 0.4], [3, 0.6], [4, 0.8], [5, 1]]) {
+      const r = await rate(d.id, stars, OTHER);
+      expect(r.statusCode).toBe(200);
+      expect(r.json().rating).toEqual({ points, votes: 1, copies: 0, mine: { stars, copied: false } });
+    }
+    expect((await rate(d.id, 2, THIRD)).json().rating).toMatchObject({ points: 1.4, votes: 2 });
+    await remove(d.id, TOKEN);
+  });
+
+  it('копіювання — автоматично 5 зірочок, повторне нічого не додає, змінити оцінку не можна', async () => {
+    const d = await create(TOKEN, { name: 'Оригінал' });
+    await rate(d.id, 1, OTHER);
+    const copies = [await create(OTHER, { name: 'Копія', isPublic: false, forkedFrom: d.id }), await create(OTHER, { name: 'Копія 2', isPublic: false, forkedFrom: d.id })];
+    const [rated] = await top(OTHER);
+    expect(rated).toMatchObject({ id: d.id, rating: { points: 1, votes: 1, copies: 1, mine: { stars: 5, copied: true } } });
+    expect((await rate(d.id, 0, OTHER)).statusCode).toBe(409);
+    // видалена копія бал не забирає
+    for (const c of copies) await remove(c.id, OTHER);
+    expect((await top())[0].rating).toMatchObject({ points: 1, mine: null });
+    await remove(d.id, TOKEN);
+  });
+
+  it('не можна оцінити свій, приватний чи готовий дашборд, без токена або поза межами 0–5', async () => {
+    const d = await create(TOKEN, { name: 'Мій' });
+    const hidden = await create(TOKEN, { name: 'Прихований', isPublic: false });
+    expect((await rate(d.id, 5, TOKEN)).statusCode).toBe(403);
+    expect((await rate(d.id, 5)).statusCode).toBe(401);
+    for (const bad of [6, -1, 2.5, 'x']) expect((await rate(d.id, bad, OTHER)).statusCode).toBe(400);
+    expect((await rate(hidden.id, 5, OTHER)).statusCode).toBe(404);
+    expect((await rate('preset-ua', 5, OTHER)).statusCode).toBe(404);
+    // копія власного дашборда і вигаданий forkedFrom балів не дають
+    const own = await create(TOKEN, { name: 'Копія свого', isPublic: false, forkedFrom: d.id });
+    const guess = await create(OTHER, { name: 'Навмання', isPublic: false, forkedFrom: hidden.id });
+    expect((await top()).map((x: any) => [x.id, x.rating.points])).toEqual([[d.id, 0]]);
+    expect((await app.inject({ url: `/api/dashboards/${hidden.id}`, headers: h(TOKEN) })).json().rating.votes).toBe(0);
+    for (const x of [d, hidden, own]) await remove(x.id, TOKEN);
+    await remove(guess.id, OTHER);
+  });
+
+  it('автор: спільний ідентифікатор його дашбордів, фільтр показує лише публічні', async () => {
+    const byAuthor = async (id: string, token = OTHER) => (await app.inject({ url: `/api/ratings/dashboards?author=${id}`, headers: h(token) })).json();
+    const mine = [await create(TOKEN, { name: 'Перший' }), await create(TOKEN, { name: 'Другий' }), await create(TOKEN, { name: 'Прихований', isPublic: false })];
+    const foreign = await create(OTHER, { name: 'Чужий' });
+    const author = mine[0].authorId;
+    expect(author).toMatch(/^[0-9a-f]{12}$/);
+    expect(mine.map(d => d.authorId)).toEqual([author, author, author]);
+    expect(foreign.authorId).not.toBe(author);
+    await rate(mine[0].id, 4, OTHER);
+    // приватного не видно нікому, навіть самому автору
+    for (const token of [OTHER, TOKEN]) expect((await byAuthor(author, token)).map((d: any) => d.name)).toEqual(['Перший', 'Другий']);
+    expect((await byAuthor(foreign.authorId)).map((d: any) => d.name)).toEqual(['Чужий']);
+    expect(await byAuthor('000000000000')).toEqual([]);
+    expect(await top()).toHaveLength(3);
+    // токен і повний хеш назовні не потрапляють
+    expect(JSON.stringify(await top(OTHER))).not.toMatch(/ownerHash|[0-9a-f]{64}/);
+    expect((await app.inject('/api/dashboards/preset-ua')).json().authorId).toBeNull();
+    for (const d of mine) await remove(d.id, TOKEN);
+    await remove(foreign.id, OTHER);
+  });
+
+  it('дашборди — за балами; провайдери — за кількістю користувачів', async () => {
+    const low = await create(TOKEN, { name: 'Нижчий', providers: ['pravda', 'nv'] });
+    const high = await create(TOKEN, { name: 'Вищий', providers: ['nv'] });
+    const priv = await create(OTHER, { name: 'Приватний', providers: ['pravda'], isPublic: false });
+    await rate(low.id, 3, OTHER);
+    await rate(high.id, 4, OTHER);
+    expect((await top()).map((d: any) => d.name)).toEqual(['Вищий', 'Нижчий']);
+    // nv — у двох дашбордах одного користувача: це 1 бал
+    expect((await app.inject('/api/ratings/providers')).json()).toEqual([
+      { id: 'pravda', points: 2, dashboards: 2 }, { id: 'nv', points: 1, dashboards: 2 },
+    ]);
+    for (const x of [low, high]) await remove(x.id, TOKEN);
+    await remove(priv.id, OTHER);
+  });
+});
+
 describe('ловці', () => {
   const h = (t: string) => ({ 'x-owner-token': t });
   const url = '/api/dashboards/preset-ua/catchers';

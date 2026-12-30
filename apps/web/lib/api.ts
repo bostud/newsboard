@@ -2,7 +2,7 @@
 import type { OriginTrace } from '@news/core/origin';
 import type { PostSpread } from '@news/core/spread';
 import type { ProviderAffinity } from '@news/core/tree';
-import type { Catcher, CatcherInput, Dashboard, Post, PostGraph, Provider, ProviderStatusLike, RelatedPost } from './types';
+import type { Catcher, CatcherInput, Dashboard, Post, PostGraph, Provider, ProviderRating, ProviderStatusLike, RelatedPost } from './types';
 import { clientConfig } from './config';
 
 export const API_URL = clientConfig.apiUrl;
@@ -74,6 +74,11 @@ export const api = {
   createDashboard: (d: DashboardInput) => call<Dashboard>('/api/dashboards', { method: 'POST', body: JSON.stringify(d) }),
   updateDashboard: (id: string, d: DashboardInput) => call<Dashboard>(`/api/dashboards/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(d) }),
   deleteDashboard: (id: string) => call<void>(`/api/dashboards/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /** Рейтинги: найвищий першим; author — лише публічні дашборди цього автора */
+  dashboardRatings: (author?: string) => call<Dashboard[]>(`/api/ratings/dashboards${author ? `?author=${encodeURIComponent(author)}` : ''}`),
+  providerRatings: () => call<ProviderRating[]>('/api/ratings/providers'),
+  /** Оцінка чужого публічного дашборда: 0–5 зірочок */
+  rateDashboard: (id: string, stars: number) => call<Dashboard>(`/api/dashboards/${encodeURIComponent(id)}/rating`, { method: 'PUT', body: JSON.stringify({ stars }) }),
   /** Персональні ловці дашборда: лише свої */
   catchers: (dashboardId: string) => call<Catcher[]>(`/api/dashboards/${encodeURIComponent(dashboardId)}/catchers`),
   createCatcher: (dashboardId: string, c: CatcherInput) =>

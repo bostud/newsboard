@@ -7,12 +7,14 @@ import { api } from '@/lib/api';
 import { clientConfig } from '@/lib/config';
 import { useData } from '@/lib/data';
 import { usePref } from '@/lib/hooks';
+import { count, fmtPoints } from '@/lib/ratings';
 import type { Dashboard, Post } from '@/lib/types';
 import { PostCard } from '@/components/PostCard';
 import { ProviderIcon } from '@/components/ProviderIcon';
 import { RelatedPanel } from '@/components/RelatedPanel';
 import { HoursView } from '@/components/HoursView';
 import { RecentView } from '@/components/RecentView';
+import { StarRating } from '@/components/StarRating';
 import { StreamView, type Group } from '@/components/StreamView';
 
 const GraphView = dynamic(() => import('@/components/GraphView'), { ssr: false, loading: () => <p className="muted">Завантаження графа…</p> });
@@ -43,12 +45,28 @@ export default function DashboardPage() {
 
   useEffect(() => { api.dashboard(id).then(setDash).catch(() => setDash(null)); }, [id]);
 
+  // публічність і рейтинг змінюються без перезапуску стрічки: перелік провайдерів лишається тим самим
+  const refresh = useCallback((d: Dashboard) => setDash(prev => prev && { ...prev, isPublic: d.isPublic, rating: d.rating }), []);
+  const [publishing, setPublishing] = useState(false);
+  const [publishError, setPublishError] = useState<string | null>(null);
+  async function publish(d: Dashboard, isPublic: boolean) {
+    setPublishing(true); setPublishError(null);
+    try {
+      refresh(await api.updateDashboard(d.id, { name: d.name, providers: d.providers, isPublic }));
+    } catch (e) {
+      setPublishError(`Не вдалося змінити видимість: ${(e as Error).message}`);
+    } finally {
+      setPublishing(false);
+    }
+  }
+
   // Початкова стрічка + лайв-стрім нових постів
+  const providers = dash?.providers;
   useEffect(() => {
-    if (!dash) return;
+    if (!providers) return;
     let es: EventSource | null = null;
-    api.posts(dash.providers).then(p => { setPosts(p); setLoaded(true); }).catch(() => setLoaded(true));
-    es = new EventSource(api.streamUrl(dash.providers));
+    api.posts(providers).then(p => { setPosts(p); setLoaded(true); }).catch(() => setLoaded(true));
+    es = new EventSource(api.streamUrl(providers));
     es.onopen = () => setLive(true);
     es.onerror = () => setLive(false);
     es.addEventListener('post', e => {
@@ -57,7 +75,7 @@ export default function DashboardPage() {
       setFresh(prev => new Map(prev).set(p.id, Date.now()));
     });
     return () => es?.close();
-  }, [dash]);
+  }, [providers]);
 
   if (dash === undefined) return <p className="muted">Завантаження…</p>;
   if (dash === null) return <p>Дашборд не знайдено. <Link href="/">До порталу</Link></p>;
@@ -66,8 +84,22 @@ export default function DashboardPage() {
     <section className="dash">
       <div className="row between wrap">
         <h1>{dash.name}</h1>
-        <Link className="btn" href={`/dashboards/${encodeURIComponent(dash.id)}/edit`}>{dash.mine ? 'Налаштувати' : 'Копіювати собі'}</Link>
+        <div className="row wrap">
+          {dash.mine && (
+            <button className={`btn ${dash.isPublic ? '' : 'primary'}`} disabled={publishing} onClick={() => publish(dash, !dash.isPublic)}>
+              {dash.isPublic ? 'Зробити приватним' : 'Зробити публічним'}
+            </button>
+          )}
+          <Link className="btn" href={`/dashboards/${encodeURIComponent(dash.id)}/edit`}>{dash.mine ? 'Налаштувати' : 'Копіювати собі'}</Link>
+        </div>
       </div>
+      {publishError && <p className="err" role="alert">{publishError}</p>}
+      {dash.rating && dash.isPublic && (
+        <div className="row wrap dash-rating">
+          <span>Рейтинг: <b>{fmtPoints(dash.rating.points)}</b> <span className="muted small">· {count(dash.rating.votes, 'оцінка', 'оцінки', 'оцінок')} · {count(dash.rating.copies, 'копія', 'копії', 'копій')}</span></span>
+          {!dash.mine && <StarRating dashboard={dash} onRated={refresh} />}
+        </div>
+      )}
       <div className="icons big">
         {dash.providers.map(pid => (
           <span className="prov" key={pid}><ProviderIcon provider={byId[pid]} size={36} /><span className="small">{byId[pid]?.name ?? pid}</span></span>
