@@ -2,7 +2,7 @@
 // Пости і зв’язки пише воркер, API лише читає (крім дашбордів).
 import { createHash, randomUUID } from 'node:crypto';
 import type pg from 'pg';
-import type { Dashboard, Post, Provider, ScoredLink } from '@news/core';
+import type { Catcher, CatcherInput, Dashboard, Post, Provider, ScoredLink } from '@news/core';
 
 export interface ListQuery {
   providerIds?: string[] | null; limit?: number; before?: string | null;
@@ -69,11 +69,19 @@ export interface Repo {
   getDashboard(id: string, ownerToken: string | null): Promise<Dashboard | null>;
   createDashboard(input: DashboardInput, ownerToken: string): Promise<Dashboard>;
   updateDashboard(id: string, input: DashboardInput, ownerToken: string): Promise<Dashboard | null>;
+  /** Разом із дашбордом зникають і всі його ловці. */
   deleteDashboard(id: string, ownerToken: string): Promise<boolean>;
+
+  /** Ловці власника токена на цьому дашборді, у порядку створення. */
+  listCatchers(dashboardId: string, ownerToken: string): Promise<Catcher[]>;
+  /** null — на дашборді вже max ловців цього власника. */
+  createCatcher(dashboardId: string, input: CatcherInput, ownerToken: string, max: number): Promise<Catcher | null>;
+  updateCatcher(id: string, input: CatcherInput, ownerToken: string): Promise<Catcher | null>;
+  deleteCatcher(id: string, ownerToken: string): Promise<boolean>;
 }
 
 export const hashToken = (t: string) => createHash('sha256').update(t).digest('hex');
-const newDashboardId = () => randomUUID().replace(/-/g, '').slice(0, 12);
+const newId = () => randomUUID().replace(/-/g, '').slice(0, 12);
 
 // ---------- PostgreSQL ----------
 const POST_COLS = `id, provider_id, title, summary, url, published_at, ingested_at, lang, categories, locations`;
@@ -88,6 +96,11 @@ const byScore = (a: { score: number; post: Post }, b: { score: number; post: Pos
 const toDashboard = (r: any, ownerHash: string | null): Dashboard => ({
   id: r.id, name: r.name, providers: r.providers, isPublic: r.is_public, isPreset: false,
   forkedFrom: r.forked_from, createdAt: new Date(r.created_at).toISOString(), mine: ownerHash != null && r.owner_hash === ownerHash,
+});
+
+const toCatcher = (r: any): Catcher => ({
+  id: r.id, dashboardId: r.dashboard_id, name: r.name, kind: r.kind, query: r.query, minCount: r.min_count,
+  color: r.color, background: r.background, createdAt: new Date(r.created_at).toISOString(),
 });
 
 export class PgRepo implements Repo {
@@ -276,7 +289,7 @@ export class PgRepo implements Repo {
     const h = hashToken(ownerToken);
     const { rows } = await this.pool.query(
       `INSERT INTO dashboards (id, name, providers, is_public, owner_hash, forked_from) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
-      [newDashboardId(), input.name, input.providers, input.isPublic, h, input.forkedFrom ?? null]);
+      [newId(), input.name, input.providers, input.isPublic, h, input.forkedFrom ?? null]);
     return toDashboard(rows[0], h);
   }
 
@@ -289,17 +302,51 @@ export class PgRepo implements Repo {
   }
 
   async deleteDashboard(id: string, ownerToken: string) {
-    const r = await this.pool.query('DELETE FROM dashboards WHERE id=$1 AND owner_hash=$2', [id, hashToken(ownerToken)]);
+    const { rows } = await this.pool.query(
+      `WITH d AS (DELETE FROM dashboards WHERE id=$1 AND owner_hash=$2 RETURNING id),
+            c AS (DELETE FROM catchers WHERE dashboard_id IN (SELECT id FROM d))
+       SELECT id FROM d`, [id, hashToken(ownerToken)]);
+    return rows.length > 0;
+  }
+
+  async listCatchers(dashboardId: string, ownerToken: string) {
+    const { rows } = await this.pool.query(
+      'SELECT * FROM catchers WHERE dashboard_id = $1 AND owner_hash = $2 ORDER BY created_at, id', [dashboardId, hashToken(ownerToken)]);
+    return rows.map(toCatcher);
+  }
+
+  async createCatcher(dashboardId: string, c: CatcherInput, ownerToken: string, max: number) {
+    const { rows } = await this.pool.query(
+      `INSERT INTO catchers (id, dashboard_id, owner_hash, name, kind, query, min_count, color, background)
+       SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9 WHERE (SELECT count(*) FROM catchers WHERE dashboard_id=$2 AND owner_hash=$3) < $10
+       RETURNING *`,
+      [newId(), dashboardId, hashToken(ownerToken), c.name, c.kind, c.query, c.minCount, c.color, c.background, max]);
+    return rows[0] ? toCatcher(rows[0]) : null;
+  }
+
+  async updateCatcher(id: string, c: CatcherInput, ownerToken: string) {
+    const { rows } = await this.pool.query(
+      `UPDATE catchers SET name=$3, kind=$4, query=$5, min_count=$6, color=$7, background=$8, updated_at=now()
+       WHERE id=$1 AND owner_hash=$2 RETURNING *`,
+      [id, hashToken(ownerToken), c.name, c.kind, c.query, c.minCount, c.color, c.background]);
+    return rows[0] ? toCatcher(rows[0]) : null;
+  }
+
+  async deleteCatcher(id: string, ownerToken: string) {
+    const r = await this.pool.query('DELETE FROM catchers WHERE id=$1 AND owner_hash=$2', [id, hashToken(ownerToken)]);
     return (r.rowCount ?? 0) > 0;
   }
 }
 
 // ---------- У пам'яті ----------
 interface StoredDashboard extends Dashboard { ownerHash: string }
+interface StoredCatcher extends Catcher { ownerHash: string }
+const viewCatcher = ({ ownerHash, ...c }: StoredCatcher): Catcher => c;
 
 export class MemoryRepo implements Repo {
   posts = new Map<string, Post>();
   dashboards = new Map<string, StoredDashboard>();
+  catchers = new Map<string, StoredCatcher>();
   links = new Map<string, ScoredLink>();
   linked = new Set<string>();
   status: Record<string, ProviderStatus> = {};
@@ -423,7 +470,7 @@ export class MemoryRepo implements Repo {
 
   async createDashboard(input: DashboardInput, ownerToken: string) {
     const h = hashToken(ownerToken);
-    const d: StoredDashboard = { id: newDashboardId(), name: input.name, providers: input.providers, isPublic: input.isPublic,
+    const d: StoredDashboard = { id: newId(), name: input.name, providers: input.providers, isPublic: input.isPublic,
       isPreset: false, forkedFrom: input.forkedFrom ?? null, createdAt: new Date().toISOString(), ownerHash: h };
     this.dashboards.set(d.id, d);
     return this.view(d, h);
@@ -440,6 +487,29 @@ export class MemoryRepo implements Repo {
   async deleteDashboard(id: string, ownerToken: string) {
     const d = this.dashboards.get(id);
     if (!d || d.ownerHash !== hashToken(ownerToken)) return false;
+    for (const c of this.catchers.values()) if (c.dashboardId === id) this.catchers.delete(c.id);
     return this.dashboards.delete(id);
+  }
+
+  async listCatchers(dashboardId: string, ownerToken: string) {
+    const h = hashToken(ownerToken);
+    return [...this.catchers.values()].filter(c => c.dashboardId === dashboardId && c.ownerHash === h).map(viewCatcher);
+  }
+
+  async createCatcher(dashboardId: string, input: CatcherInput, ownerToken: string, max: number) {
+    if ((await this.listCatchers(dashboardId, ownerToken)).length >= max) return null;
+    const c: StoredCatcher = { ...input, id: newId(), dashboardId, createdAt: new Date().toISOString(), ownerHash: hashToken(ownerToken) };
+    this.catchers.set(c.id, c);
+    return viewCatcher(c);
+  }
+
+  async updateCatcher(id: string, input: CatcherInput, ownerToken: string) {
+    const c = this.catchers.get(id);
+    if (!c || c.ownerHash !== hashToken(ownerToken)) return null;
+    return viewCatcher(Object.assign(c, input));
+  }
+
+  async deleteCatcher(id: string, ownerToken: string) {
+    return this.catchers.get(id)?.ownerHash === hashToken(ownerToken) && this.catchers.delete(id);
   }
 }

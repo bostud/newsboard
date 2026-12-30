@@ -1,7 +1,10 @@
 // HTTP API на Fastify: провайдери, пости, спорідненість, лайв-стрім (SSE) і дашборди.
 import Fastify, { type FastifyRequest } from 'fastify';
 import cors from '@fastify/cors';
-import { ORIGINAL_MAX_SCORE, REACTIONS, places, presetDashboards, providerIcon, providers as allProviders, type Dashboard, type PostGraph, type Provider } from '@news/core';
+import {
+  CATCHER_COUNT_MAX, CATCHER_QUERY_MAX, ORIGINAL_MAX_SCORE, REACTIONS, isCatcherQuery, places, presetDashboards, providerIcon, providers as allProviders,
+  type CatcherInput, type Dashboard, type PostGraph, type Provider,
+} from '@news/core';
 import type { Repo } from './repo';
 import type { FeedService } from './feed';
 import { activeProviderIds } from './active';
@@ -14,6 +17,8 @@ const ownerToken = (req: FastifyRequest): string | null => {
 
 interface DashboardBody { name: string; providers: string[]; isPublic: boolean; forkedFrom?: string | null }
 
+const HEX = '^#[0-9a-fA-F]{6}$';
+
 export interface AppOptions {
   providers: Provider[];
   corsOrigin: string[];
@@ -25,6 +30,8 @@ export interface AppOptions {
   ssePingSeconds: number;
   sseRetrySeconds: number;
   dashboards: { nameMax: number; maxProviders: number };
+  /** Найбільше ловців одного користувача на дашборді */
+  catchersMax: number;
   /** Граф зв’язків: ліміт постів для /api/graph, глибина і ліміт вузлів для графа навколо поста */
   graph: { maxPosts: number; depth: number; maxNodes: number };
   /** Карта, персони, події: найдовший період (год) і ліміт постів для /api/recent */
@@ -45,6 +52,7 @@ export const defaultAppOptions: AppOptions = {
   ssePingSeconds: 25,
   sseRetrySeconds: 5,
   dashboards: { nameMax: 80, maxProviders: 50 },
+  catchersMax: 30,
   graph: { maxPosts: 400, depth: 2, maxNodes: 150 },
   recent: { maxHours: 48, maxPosts: 5000 },
   pollAll: false,
@@ -81,6 +89,23 @@ export function buildApp(deps: { repo: Repo; feed: FeedService; options?: Partia
     },
   } as const;
 
+  const catcherBody = {
+    type: 'object',
+    required: ['name', 'kind', 'query', 'color'],
+    additionalProperties: false,
+    properties: {
+      name: { type: 'string', minLength: 1, maxLength: o.dashboards.nameMax },
+      kind: { type: 'string', enum: ['pattern', 'phrase', 'context'] },
+      query: { type: 'string', minLength: 1, maxLength: CATCHER_QUERY_MAX },
+      minCount: { type: 'integer', minimum: 0, maximum: CATCHER_COUNT_MAX, default: 0 },
+      color: { type: 'string', pattern: HEX },
+      background: { type: ['string', 'null'], pattern: HEX, default: null },
+    },
+  } as const;
+  /** Поріг згадувань має лише контекстний фільтр */
+  const catcherInput = (b: CatcherInput): CatcherInput => ({ ...b, minCount: b.kind === 'context' ? b.minCount : 0 });
+  const findDashboard = async (id: string, token: string | null) => PRESETS.find(p => p.id === id) ?? await repo.getDashboard(id, token);
+
   const corsOrigin = o.corsOrigin.includes('*') ? '*' : o.corsOrigin;
   const app = Fastify({ logger: o.logLevel ? { level: o.logLevel } : false });
   app.register(cors, { origin: corsOrigin, methods: ['GET', 'POST', 'PUT', 'DELETE'], allowedHeaders: ['content-type', 'x-owner-token'] });
@@ -102,7 +127,7 @@ export function buildApp(deps: { repo: Repo; feed: FeedService; options?: Partia
     reactions: REACTIONS,
     places: places.map(({ keys, exact, ...p }) => p),
     relatedWindowHours: feed.windowHours,
-    limits: { dashboardNameMax: o.dashboards.nameMax, dashboardMaxProviders: o.dashboards.maxProviders, postsMaxLimit: o.postsMaxLimit, postsMultiRangeMinutes: o.postsMultiRangeMinutes },
+    limits: { dashboardNameMax: o.dashboards.nameMax, dashboardMaxProviders: o.dashboards.maxProviders, catchersMax: o.catchersMax, postsMaxLimit: o.postsMaxLimit, postsMultiRangeMinutes: o.postsMultiRangeMinutes },
   }));
 
   // since — лише пости від цього часу; q — пошук у заголовку або тексті.
@@ -230,7 +255,7 @@ export function buildApp(deps: { repo: Repo; feed: FeedService; options?: Partia
   });
 
   app.get<{ Params: { id: string } }>('/api/dashboards/:id', async (req, reply) => {
-    const d = PRESETS.find(p => p.id === req.params.id) ?? await repo.getDashboard(req.params.id, ownerToken(req));
+    const d = await findDashboard(req.params.id, ownerToken(req));
     return d ?? reply.code(404).send({ error: 'dashboard not found' });
   });
 
@@ -251,6 +276,39 @@ export function buildApp(deps: { repo: Repo; feed: FeedService; options?: Partia
     const token = ownerToken(req);
     if (!token) return reply.code(401).send({ error: 'x-owner-token required' });
     return (await repo.deleteDashboard(req.params.id, token)) ? reply.code(204).send() : reply.code(404).send({ error: 'dashboard not found' });
+  });
+
+  // ---------- Персональний моніторинг: ловці ----------
+  // Ловці прив’язані до пари «дашборд + власник токена»: на готовому чи чужому публічному дашборді кожен має свої.
+  // Збіги рахує клієнт на дописах вибраного періоду (packages/core/src/catchers.ts).
+  app.get<{ Params: { id: string } }>('/api/dashboards/:id/catchers', async (req, reply) => {
+    const token = ownerToken(req);
+    if (!token) return reply.code(401).send({ error: 'x-owner-token required' });
+    if (!await findDashboard(req.params.id, token)) return reply.code(404).send({ error: 'dashboard not found' });
+    return repo.listCatchers(req.params.id, token);
+  });
+
+  app.post<{ Params: { id: string }; Body: CatcherInput }>('/api/dashboards/:id/catchers', { schema: { body: catcherBody } }, async (req, reply) => {
+    const token = ownerToken(req);
+    if (!token) return reply.code(401).send({ error: 'x-owner-token required' });
+    if (!await findDashboard(req.params.id, token)) return reply.code(404).send({ error: 'dashboard not found' });
+    if (!isCatcherQuery(req.body)) return reply.code(400).send({ error: 'query has nothing to search for' });
+    const c = await repo.createCatcher(req.params.id, catcherInput(req.body), token, o.catchersMax);
+    return c ? reply.code(201).send(c) : reply.code(409).send({ error: `at most ${o.catchersMax} catchers per dashboard` });
+  });
+
+  app.put<{ Params: { id: string }; Body: CatcherInput }>('/api/catchers/:id', { schema: { body: catcherBody } }, async (req, reply) => {
+    const token = ownerToken(req);
+    if (!token) return reply.code(401).send({ error: 'x-owner-token required' });
+    if (!isCatcherQuery(req.body)) return reply.code(400).send({ error: 'query has nothing to search for' });
+    const c = await repo.updateCatcher(req.params.id, catcherInput(req.body), token);
+    return c ?? reply.code(404).send({ error: 'catcher not found' });
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/catchers/:id', async (req, reply) => {
+    const token = ownerToken(req);
+    if (!token) return reply.code(401).send({ error: 'x-owner-token required' });
+    return (await repo.deleteCatcher(req.params.id, token)) ? reply.code(204).send() : reply.code(404).send({ error: 'catcher not found' });
   });
 
   return app;

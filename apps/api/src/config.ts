@@ -91,6 +91,9 @@ export function loadConfig(env: Env = process.env) {
       listLimit: num(env, 'DASHBOARDS_LIST_LIMIT', 200, { min: 1 }),
     },
 
+    // персональний моніторинг: ловців одного користувача на дашборді
+    catchersMax: num(env, 'CATCHERS_MAX', 30, { min: 1, max: 200 }),
+
     recent: { maxHours: 48, maxPosts: num(env, 'RECENT_MAX_POSTS', 5000, { min: 1, max: 10_000 }) },
     graph: {
       // граф дашборда віддає пости разом зі зв’язками між ними, тож його розмір обмежено окремо від стрічки

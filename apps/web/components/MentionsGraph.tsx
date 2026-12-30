@@ -1,10 +1,11 @@
 'use client';
-// «Персони» і «Події» як 2D-граф без ребер: вузол — кого або що згадано, розмір і число — скільки дописів
-// за період. Клік по вузлу показує його дописи колонками за джерелами.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+// «Персони», «Події» і теми моніторингу як 2D-граф без ребер: вузол — кого або що згадано, розмір і число — скільки
+// дописів за період. Клік по вузлу показує його дописи колонками за джерелами.
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { packBoxes, type XY } from '@news/core/bubbles';
 import { GENERAL_GROUP, type PostGroup } from '@news/core/groups';
 import { useData } from '@/lib/data';
+import { readableOn } from '@/lib/monitor';
 import type { Post } from '@/lib/types';
 import { PostCard } from './PostCard';
 import { ProviderIcon } from './ProviderIcon';
@@ -12,6 +13,7 @@ import { ProviderIcon } from './ProviderIcon';
 const KINDS = {
   persons: { search: 'Знайти персону', general: 'не згадано жодної персони' },
   events: { search: 'Знайти подію', general: 'не згадано жодної події' },
+  topics: { search: 'Знайти тему', general: 'не спіймав жоден ловець' },
 };
 /** Скільки найбільших вузлів показувати, доки не натиснуто «Показати всі» */
 const TOP = 50;
@@ -27,7 +29,14 @@ function byProvider(posts: Post[]): [string, Post[]][] {
   return [...m].sort((a, b) => b[1].length - a[1].length);
 }
 
-export function MentionsGraph({ kind, groups, pulsing, legend, resetKey, onOpen, onGraph }: {
+export interface NodeStyle {
+  /** Колір вершини і її пульсування */
+  color: string;
+  /** Фон графа і списку дописів, коли вершину вибрано */
+  background: string | null;
+}
+
+export function MentionsGraph({ kind, groups, pulsing, legend, resetKey, styles, selection, onOpen, onGraph, onInspect }: {
   kind: keyof typeof KINDS;
   /** Групи від найбільшої, «Загальне» — остання */
   groups: PostGroup[];
@@ -36,14 +45,20 @@ export function MentionsGraph({ kind, groups, pulsing, legend, resetKey, onOpen,
   legend: ReactNode;
   /** Зміна ключа (періоду) розкладає граф заново */
   resetKey: number;
+  /** Власні кольори вершин за id; без них — звичайні */
+  styles?: ReadonlyMap<string, NodeStyle>;
+  /** Вибраний вузол, якщо ним керують ззовні */
+  selection?: [string | null, (id: string | null) => void];
   onOpen: (id: string) => void;
   onGraph: (id: string) => void;
+  onInspect?: (post: Post) => void;
 }) {
   const { byId } = useData();
   const stage = useRef<HTMLDivElement>(null);
   const details = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
-  const [picked, setPicked] = useState<string | null>(null);
+  const own = useState<string | null>(null);
+  const [picked, setPicked] = selection ?? own;
   const [all, setAll] = useState(false);
   const [q, setQ] = useState('');
 
@@ -78,6 +93,8 @@ export function MentionsGraph({ kind, groups, pulsing, legend, resetKey, onOpen,
 
   const current = groups.find(g => g.id === picked);
   const columns = current ? byProvider(current.posts) : [];
+  const tint = (current && styles?.get(current.id)?.background) || null;
+  const tintStyle = tint ? { '--tint': tint, '--tint-fg': readableOn(tint) } as CSSProperties : undefined;
   useEffect(() => { if (picked) details.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, [picked]);
 
   return (
@@ -88,14 +105,15 @@ export function MentionsGraph({ kind, groups, pulsing, legend, resetKey, onOpen,
             <input type="search" className="search" value={q} onChange={e => setQ(e.target.value)} placeholder={KINDS[kind].search} aria-label={KINDS[kind].search} />
             {(hidden > 0 || all) && <button className="link small" onClick={() => setAll(!all)}>{all ? 'Лише найбільші' : `Показати всі (ще ${hidden})`}</button>}
           </div>
-          <div ref={stage} className="mgraph-stage" style={{ height: Math.max(320, layout?.height ?? 0) }}>
+          <div ref={stage} className={`mgraph-stage ${tint ? 'tinted' : ''}`} style={{ ...tintStyle, height: Math.max(kind === 'topics' ? 200 : 320, layout?.height ?? 0) }}>
             {layout && shown.map(g => {
               const p = layout.at.get(g.id)!, r = radius(g.posts.length);
-              const cls = ['mnode', g.id === GENERAL_GROUP && 'general', g.id === picked && 'on', pulsing.has(g.id) && 'pulse'].filter(Boolean).join(' ');
+              const color = styles?.get(g.id)?.color;
+              const cls = ['mnode', g.id === GENERAL_GROUP && 'general', color && 'custom', g.id === picked && 'on', pulsing.has(g.id) && 'pulse'].filter(Boolean).join(' ');
               return (
                 <button key={g.id} className={cls} aria-pressed={g.id === picked} title={`${g.name} — дописів: ${g.posts.length}`}
                   onClick={() => setPicked(g.id === picked ? null : g.id)}
-                  style={{ width: Math.max(LABEL_W, r * 2), transform: `translate(calc(${width / 2 + p.x}px - 50%), ${p.y - r - LABEL_H / 2 - layout.top}px)` }}>
+                  style={{ ...(color ? { '--node': color } as CSSProperties : undefined), width: Math.max(LABEL_W, r * 2), transform: `translate(calc(${width / 2 + p.x}px - 50%), ${p.y - r - LABEL_H / 2 - layout.top}px)` }}>
                   <span className="mnode-dot" style={{ width: r * 2, height: r * 2 }}>{g.posts.length}</span>
                   <span className="mnode-label">{g.name}</span>
                 </button>
@@ -108,9 +126,9 @@ export function MentionsGraph({ kind, groups, pulsing, legend, resetKey, onOpen,
       </div>
       <p className="muted small">
         Число у вузлі — скільки дописів за період; допис може бути в кількох вузлах. «Загальне» — {KINDS[kind].general}.
-        Вузол пульсує хвилину після нового допису. Клік по вузлу показує його дописи. Згадки визначають прості правила, тож можливі пропуски.
+        Вузол пульсує хвилину після нового допису. Клік по вузлу показує його дописи. {kind === 'topics' ? 'Колір пульсування і фон задає ловець.' : 'Згадки визначають прості правила, тож можливі пропуски.'}
       </p>
-      <div ref={details}>
+      <div ref={details} className={tint ? 'tinted mgraph-details' : undefined} style={tintStyle}>
         {current && (
           <>
             <h2 className="group">{current.name} <span className="muted small">дописів: {current.posts.length} · джерел: {columns.length}</span></h2>
@@ -118,7 +136,7 @@ export function MentionsGraph({ kind, groups, pulsing, legend, resetKey, onOpen,
               {columns.map(([pid, list]) => (
                 <div className="col" key={pid}>
                   <div className="col-head"><ProviderIcon provider={byId[pid]} size={24} /> {byId[pid]?.name ?? pid} <span className="muted small">{list.length}</span></div>
-                  {list.map(p => <PostCard key={p.id} post={p} compact onOpen={onOpen} onGraph={onGraph} />)}
+                  {list.map(p => <PostCard key={p.id} post={p} compact onOpen={onOpen} onGraph={onGraph} onInspect={current.id === GENERAL_GROUP ? undefined : onInspect} />)}
                 </div>
               ))}
             </div>

@@ -13,6 +13,7 @@
     "./groups": "./src/groups.ts",
     "./persons": "./src/persons.ts",
     "./events": "./src/events.ts",
+    "./catchers": "./src/catchers.ts",
     "./text": "./src/text.ts",
     "./origin": "./src/origin.ts",
     "./spread": "./src/spread.ts",

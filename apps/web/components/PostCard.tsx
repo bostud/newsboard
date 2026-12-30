@@ -3,10 +3,12 @@ import type { Post } from '@/lib/types';
 import { fmtTime, useData } from '@/lib/data';
 import { ProviderIcon } from './ProviderIcon';
 
-export function PostCard({ post, fresh, onOpen, onGraph, compact }: {
+export function PostCard({ post, fresh, onOpen, onGraph, onInspect, compact }: {
   post: Post; fresh?: boolean; onOpen?: (id: string) => void;
   /** Перейти на граф зв’язків допису */
   onGraph?: (id: string) => void;
+  /** Показати, на які слова допису спрацювали ловці */
+  onInspect?: (post: Post) => void;
   compact?: boolean;
 }) {
   const { byId, meta } = useData();
@@ -26,8 +28,9 @@ export function PostCard({ post, fresh, onOpen, onGraph, compact }: {
       </div>
       <h3>{post.title}</h3>
       {!compact && summary && <p>{summary}</p>}
-      {(onOpen || onGraph) && (
+      {(onOpen || onGraph || onInspect) && (
         <div className="post-actions">
+          {onInspect && <button className="link" onClick={e => { e.stopPropagation(); onInspect(post); }}>Дослідити збіги</button>}
           {onOpen && <button className="link">Як це поширюється →</button>}
           {onGraph && <button className="link" onClick={e => { e.stopPropagation(); onGraph(post.id); }}>Граф зв’язків →</button>}
           {post.url && <a href={post.url} target="_blank" rel="noopener noreferrer">Оригінал ↗</a>}
