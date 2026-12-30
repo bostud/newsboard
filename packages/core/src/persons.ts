@@ -53,7 +53,7 @@ const known: Known[] = [
   person('tusk', 'Дональд Туск', `туск${NOUN}|tusk`, 'дональд donald'),
   person('nawrocki', 'Кароль Навроцький', `навроцьк${ADJ}|nawrocki`, 'карол karol'),
   person('sikorski', 'Радослав Сікорський', `сікорськ${ADJ}|sikorski`, 'радослав radosław radoslaw'),
-  person('stubb', 'Александр Стубб', `стубб?${NOUN}|stubb`, 'александр alexander'),
+  person('stubb', 'Александр Стубб', `стубб?${NOUN}|stubb`, 'александр олександр alexander'),
   person('orban', 'Віктор Орбан', `орбан${NOUN}|orb[aá]n`, 'віктор viktor victor'),
   person('fico', 'Роберт Фіцо', 'фіцо|fico', 'роберт robert'),
   person('leyen', 'Урсула фон дер Ляєн', 'ляєн|leyen', 'урсул ursula'),
@@ -126,24 +126,54 @@ const surnameBase = (lw: string) => {
   return base.length >= 3 ? base : lw;
 };
 
+/** Чоловічі імена на -а/-я */
+const MALE_A = /^(?:микола|микита|нікіта|ілля)$/u;
+/** Кінець прізвища без закінчення, яке можна вимовити: «Литвин», «Бонд», але не «Орл» чи «Кравц» */
+const WHOLE = /(?:[аеєиіїоуюя][бвгґджзклмнпрстфхцчшщ]|нд|нт|нс|нг|рт|рд|рг|рк|рн|рс|рц|рш|ст|льд|льт|льс|лл|сс|тт|нн|бб|фф)$/u;
+
+/**
+ * Прізвище в називному відмінку, якщо його однозначно видно із закінчення («Литвина» → «Литвин», «Аліни Блажкевич» — як є);
+ * null — невідомо. Ім’я перед ним стоїть у непрямому відмінку, тож закінчення прізвища — теж непряме.
+ */
+function surnameNominative(surname: string, male: boolean): string | null {
+  // «Коваленка», «Косенком» → «-енко»; жіночі на -ко не змінюються
+  if (/(?:ен|єн)(?:ка|ку|ком|кові)$/u.test(surname)) return male ? surname.replace(/(?:а|у|ом|ові)$/u, 'о') : null;
+  if (/(?:ськ|цьк|зьк)(?:ого|ому|им)$/u.test(surname)) return surname.replace(/(?:ого|ому|им)$/u, 'ий');
+  if (/(?:ськ|цьк|зьк)(?:ої|ій|у|ою)$/u.test(surname)) return surname.replace(/(?:ої|ій|у|ою)$/u, 'а');
+  // «Колодькою», «Хмарою» → «-а» в обох родів
+  if (/[бвгґджзклмнпрстфхцчшщь]ою$/u.test(surname)) return surname.replace(/ою$/u, 'а');
+  if (!male && /(?:[оеє]в|[иії]н)(?:ої|ій|у)$/u.test(surname)) return surname.replace(/(?:ої|ій|у)$/u, 'а');
+  // «Ірину Мудру», «Мудрої» → «Мудра»
+  if (!male && /(?:[бвгґджзклмнпрстфхцчшщ]у|ої)$/u.test(surname)) return surname.replace(/(?:у|ої)$/u, 'а');
+  if (!male) return /(?:ко|[бвгґджзклмнпрстфхцчшщ])$/u.test(surname) ? surname : null;
+  if (/[бвгґджзклмнпрстфхцчшщ]и$/u.test(surname)) return surname.replace(/и$/u, 'а');
+  const base = surname.replace(/(?:ові|еві|ом|ем|а|у)$/u, '').replace(/([оеєиії][вн])им$/u, '$1');
+  if (base === surname) return null;
+  // приголосний перед «к»: «Овечком» → «Овечко», «Бойка» → «Бойко»
+  if (/[бвгґджзлмнпрстфхцчшщйь]к$/u.test(base)) return `${base}о`;
+  return base.length >= 3 && WHOLE.test(base) ? base : null;
+}
+
 /** Повне ім’я в називному відмінку, якщо закінчення прізвища однозначне («Андрія Коваленка» → «Андрій Коваленко»). */
 function nominative(first: string, base: string, surname: string): { name: string; sure: boolean } {
   const canon = firstNames.get(base)!;
   if (lowerOf(first) === lowerOf(canon)) return { name: `${first} ${surname}`, sure: true };
-  const rules: [RegExp, string, boolean][] = [
-    [/(ськ|цьк|зьк)(?:ого|ому|им)$/u, '$1ий', false],
-    [/(ськ|цьк|зьк)(?:ої|ій|у|ою)$/u, '$1а', true],
-    [/(ен|єн)(?:ка|ку|ком|кові)$/u, '$1ко', false],
-  ];
-  for (const [re, to, female] of rules) {
-    if (re.test(surname)) return { name: `${female && !/[аяь]$/u.test(canon) ? `${canon}а` : canon} ${surname.replace(re, to)}`, sure: true };
-  }
-  return { name: `${first} ${surname}`, sure: false };
+  const male = MALE_A.test(lowerOf(canon)) || !/[аяь]$/u.test(canon);
+  const found = surnameNominative(surname, male);
+  if (!found) return { name: `${first} ${surname}`, sure: false };
+  // «Олександри Коваленської»: основа та сама, що й у чоловічого імені
+  return { name: `${male && /(?:ськ|цьк|зьк)а$/u.test(found) ? `${canon}а` : canon} ${found}`, sure: true };
 }
 
 const WORD = /\p{L}+(?:['’ʼ`]\p{L}+)*/gu;
 /** Слово з великої літери після імені, що не є прізвищем */
 const NOT_SURNAME = /^(?:the|and|or|of|in|on|at|to|for|with|says?|said|is|was|has|street|day|prize|і|й|та|в|у|на|із|з|про|за|до)$/u;
+
+/** Чи стоїть ім’я в називному відмінку: з кількох записів тієї самої особи показуємо такий. */
+export function isNominative(name: string): boolean {
+  const m = personMentions(name)[0];
+  return !m || (m.sure && m.name === name);
+}
 
 /** Персони, згадані в тексті, без повторів, у порядку появи. */
 export function personMentions(s: string): Mention[] {

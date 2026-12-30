@@ -10,7 +10,7 @@ interface Data {
 }
 const empty: Data = {
   providers: [], byId: {}, error: null, ready: false, reloadProviders: () => {},
-  meta: { reactions: {}, places: [], relatedWindowHours: 48, limits: { dashboardNameMax: 80, dashboardMaxProviders: 50, catchersMax: 30, postsMaxLimit: 1000, postsMultiRangeMinutes: 30 } },
+  meta: { reactions: {}, places: [], relatedWindowHours: 48, limits: { dashboardNameMax: 80, dashboardMaxProviders: 50, catchersMax: 30, postsMaxLimit: 1000, postsMultiRangeMinutes: 30, personLinksDays: 14 } },
 };
 const Ctx = createContext<Data>(empty);
 

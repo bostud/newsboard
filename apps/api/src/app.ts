@@ -2,10 +2,10 @@
 import Fastify, { type FastifyRequest } from 'fastify';
 import cors from '@fastify/cors';
 import {
-  CATCHER_COUNT_MAX, CATCHER_QUERY_MAX, ORIGINAL_MAX_SCORE, REACTIONS, isCatcherQuery, places, presetDashboards, providerIcon, providers as allProviders,
+  CATCHER_COUNT_MAX, CATCHER_QUERY_MAX, ORIGINAL_MAX_SCORE, REACTIONS, findPersons, isCatcherQuery, linkSearchTerms, personGraph, places, presetDashboards, providerIcon, providers as allProviders,
   type CatcherInput, type Dashboard, type PostGraph, type Provider,
 } from '@news/core';
-import { MAX_STARS, type Repo } from './repo';
+import { MAX_STARS, type LinkedPostQuery, type Repo } from './repo';
 import type { FeedService } from './feed';
 import { activeProviderIds } from './active';
 
@@ -36,6 +36,8 @@ export interface AppOptions {
   graph: { maxPosts: number; depth: number; maxNodes: number };
   /** Карта, персони, події: найдовший період (год) і ліміт постів для /api/recent */
   recent: { maxHours: number; maxPosts: number };
+  /** Зв’язки персон: скільки днів історії (0 — без обмеження), скільки найновіших дописів зводити в граф */
+  persons: { retentionDays: number; maxPosts: number };
   /** Воркер збирає всіх провайдерів, а не лише доданих до дашбордів */
   pollAll: boolean;
   /** Найбільше id в одному запиті /api/spread/sizes */
@@ -55,6 +57,7 @@ export const defaultAppOptions: AppOptions = {
   catchersMax: 30,
   graph: { maxPosts: 400, depth: 2, maxNodes: 150 },
   recent: { maxHours: 48, maxPosts: 5000 },
+  persons: { retentionDays: 14, maxPosts: 5000 },
   pollAll: false,
   spreadSizesMax: 100,
 };
@@ -133,7 +136,7 @@ export function buildApp(deps: { repo: Repo; feed: FeedService; options?: Partia
     reactions: REACTIONS,
     places: places.map(({ keys, exact, ...p }) => p),
     relatedWindowHours: feed.windowHours,
-    limits: { dashboardNameMax: o.dashboards.nameMax, dashboardMaxProviders: o.dashboards.maxProviders, catchersMax: o.catchersMax, postsMaxLimit: o.postsMaxLimit, postsMultiRangeMinutes: o.postsMultiRangeMinutes },
+    limits: { dashboardNameMax: o.dashboards.nameMax, dashboardMaxProviders: o.dashboards.maxProviders, catchersMax: o.catchersMax, postsMaxLimit: o.postsMaxLimit, postsMultiRangeMinutes: o.postsMultiRangeMinutes, personLinksDays: o.persons.retentionDays },
   }));
 
   // since — лише пости від цього часу; q — пошук у заголовку або тексті.
@@ -230,6 +233,44 @@ export function buildApp(deps: { repo: Repo; feed: FeedService; options?: Partia
     if (ids.length > o.spreadSizesMax) return reply.code(400).send({ error: `at most ${o.spreadSizesMax} ids` });
     const posts = ids.length ? await repo.getPosts(ids) : [];
     return { sizes: await feed.spreadSizes(posts, spreadQuery(req.query.min)) };
+  });
+
+  // ---------- Зв’язки персон ----------
+  // Вершини — персони (у спорті й команди), згадані в одному дописі, ребра — теми, що їх об’єднують. Історію накопичує воркер.
+  // Фільтри спільні: providers, since/until, q — ключові слова на ребрах (теми, іменники) і в тексті допису, person — id персони, topic — id теми.
+  interface PersonsQuery { providers?: string; since?: string; until?: string; q?: string; person?: string; other?: string; topic?: string; limit?: string }
+  const text = (raw: unknown) => (typeof raw === 'string' ? raw.trim().slice(0, 200) : '');
+  const linkedQuery = (r: PersonsQuery): LinkedPostQuery => ({
+    providerIds: providerFilter(r.providers), since: instant(r.since), until: instant(r.until),
+    q: text(r.q) || null, person: text(r.person) || null, other: text(r.other) || null, topic: text(r.topic) || null,
+  });
+  const clamp = (raw: unknown, def: number, max: number) => Math.min(Math.max(Math.floor(Number(raw)) || def, 1), max);
+
+  // Пошук персони за іменем серед тих, хто має зв’язки за період
+  app.get<{ Querystring: PersonsQuery & { name?: string } }>('/api/persons', async req => {
+    const name = text(req.query.name);
+    const q = { ...linkedQuery(req.query), person: null, other: null };
+    return findPersons(await repo.linkedPersons(q), name, clamp(req.query.limit, 12, 50));
+  });
+
+  // Граф: усі зв’язки вибірки або, з person, — від цієї персони; limit — найбільше вершин; topics=all — усі теми кожного ребра;
+  // mark — ключові слова, які не відсіюють, а позначають ребра, що мають їх в описі
+  app.get<{ Querystring: PersonsQuery & { mark?: string; topics?: string } }>('/api/persons/graph', async req => {
+    const q = linkedQuery(req.query);
+    const posts = await repo.linkedPosts({ ...q, other: null, limit: o.persons.maxPosts + 1 });
+    // одна вершина ребра не дасть
+    const maxPersons = Math.max(2, clamp(req.query.limit, 40, 200));
+    return {
+      ...personGraph(posts.slice(0, o.persons.maxPosts), { center: q.person, maxPersons, maxLinks: maxPersons * 3, allTopics: req.query.topics === 'all', mark: linkSearchTerms(text(req.query.mark)) }),
+      truncated: posts.length > o.persons.maxPosts,
+    };
+  });
+
+  // Історія: дописи з парами персон, темами й оригіналом; person + other — лише спільні дописи цих двох
+  app.get<{ Querystring: PersonsQuery }>('/api/persons/links', async req => {
+    const limit = clamp(req.query.limit, 50, 500);
+    const posts = await repo.linkedPosts({ ...linkedQuery(req.query), limit: limit + 1 });
+    return { posts: posts.slice(0, limit), truncated: posts.length > limit };
   });
 
   // Лайв-стрім: Server-Sent Events з новими постами обраних провайдерів.

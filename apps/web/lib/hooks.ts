@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 /** Поточний час, що оновлюється кожні everyMs мілісекунд. */
 export function useNow(everyMs: number): number {
@@ -22,6 +22,20 @@ export function usePref<T extends string | number>(key: string, initial: T, allo
     if (!allowed || allowed.includes(parsed)) setValue(parsed);
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   return [value, (v: T) => { setValue(v); localStorage.setItem(key, String(v)); }];
+}
+
+/** Ширина елемента, px; 0 — ще не виміряно */
+export function useWidth<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setWidth(Math.floor(e.contentRect.width)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, width] as const;
 }
 
 /** Іконки джерел, що не завантажились (у SVG бите зображення інакше показує значок помилки) */

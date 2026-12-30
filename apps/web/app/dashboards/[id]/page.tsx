@@ -18,9 +18,10 @@ import { StarRating } from '@/components/StarRating';
 import { StreamView, type Group } from '@/components/StreamView';
 
 const GraphView = dynamic(() => import('@/components/GraphView'), { ssr: false, loading: () => <p className="muted">Завантаження графа…</p> });
+const PersonLinksView = dynamic(() => import('@/components/PersonLinksView'), { ssr: false, loading: () => <p className="muted">Завантаження графа…</p> });
 const SpreadView = dynamic(() => import('@/components/SpreadView'), { ssr: false, loading: () => <p className="muted">Завантаження…</p> });
 
-type View = 'stream' | 'columns' | 'map' | 'persons' | 'events' | 'topics' | 'graph' | 'spread';
+type View = 'stream' | 'columns' | 'map' | 'persons' | 'links' | 'events' | 'topics' | 'graph' | 'spread';
 
 export default function DashboardPage() {
   const { id } = useParams<{ id: string }>();
@@ -42,6 +43,10 @@ export default function DashboardPage() {
   /** Допис, зв’язки якого показано у вкладці «Граф зв’язків» */
   const [graphId, setGraphId] = useState<string | null>(null);
   const showGraph = useCallback((postId: string) => { setGraphId(postId); setView('graph'); setOpenId(null); window.scrollTo({ top: 0 }); }, []);
+
+  /** Персона, від якої побудовано граф у вкладці «Зв’язки персон»; null — усі зв’язки */
+  const [person, setPerson] = useState<{ id: string; name: string } | null>(null);
+  const showPerson = useCallback((p: { id: string; name: string }) => { setPerson(p); setView('links'); window.scrollTo({ top: 0 }); }, []);
 
   useEffect(() => { api.dashboard(id).then(setDash).catch(() => setDash(null)); }, [id]);
 
@@ -107,7 +112,7 @@ export default function DashboardPage() {
       </div>
       <div className="toolbar row wrap">
         <div className="seg" role="tablist">
-          {([['stream', 'Лайв-стрім'], ['columns', 'Порівняння'], ['map', 'Карта'], ['persons', 'Персони (P2P)'], ['events', 'Події (P2E)'], ['topics', 'Моніторинг (P2T)'], ['graph', 'Граф зв’язків'], ['spread', 'Поширення']] as const).map(([v, label]) => (
+          {([['stream', 'Лайв-стрім'], ['columns', 'Порівняння'], ['map', 'Карта'], ['persons', 'Персони (P2P)'], ['links', 'Зв’язки персон'], ['events', 'Події (P2E)'], ['topics', 'Моніторинг (P2T)'], ['graph', 'Граф зв’язків'], ['spread', 'Поширення']] as const).map(([v, label]) => (
             <button key={v} role="tab" aria-selected={view === v} className={view === v ? 'on' : ''} onClick={() => setView(v)}>{label}</button>
           ))}
         </div>
@@ -157,8 +162,9 @@ export default function DashboardPage() {
       )}
 
       {(view === 'map' || view === 'persons' || view === 'events' || view === 'topics') && (
-        <RecentView kind={view} dashboardId={dash.id} providers={dash.providers} livePosts={posts} arrivals={fresh} onOpen={setOpenId} onSpread={showSpread} onGraph={showGraph} />
+        <RecentView kind={view} dashboardId={dash.id} providers={dash.providers} livePosts={posts} arrivals={fresh} onOpen={setOpenId} onSpread={showSpread} onGraph={showGraph} onPerson={showPerson} />
       )}
+      {view === 'links' && <PersonLinksView providers={dash.providers} person={person} onPerson={setPerson} />}
       {view === 'graph' && <GraphView providers={dash.providers} feed={posts} postId={graphId} onPick={setGraphId} onSpread={showSpread} />}
       {view === 'spread' && <SpreadView posts={posts} postId={spreadId} onPick={setSpreadId} onGraph={showGraph} />}
       {openId && <RelatedPanel postId={openId} onClose={close} onSpread={showSpread} onGraph={showGraph} />}

@@ -2,7 +2,7 @@
 import type { OriginTrace } from '@news/core/origin';
 import type { PostSpread } from '@news/core/spread';
 import type { ProviderAffinity } from '@news/core/tree';
-import type { Catcher, CatcherInput, Dashboard, Post, PostGraph, Provider, ProviderRating, ProviderStatusLike, RelatedPost } from './types';
+import type { Catcher, CatcherInput, Dashboard, LinkedPost, PersonCount, PersonGraph, Post, PostGraph, Provider, ProviderRating, ProviderStatusLike, RelatedPost } from './types';
 import { clientConfig } from './config';
 
 export const API_URL = clientConfig.apiUrl;
@@ -29,10 +29,18 @@ export interface Meta {
   reactions: Record<string, string>;
   places: { id: string; name: string; lat: number; lon: number }[];
   relatedWindowHours: number;
-  limits: { dashboardNameMax: number; dashboardMaxProviders: number; catchersMax: number; postsMaxLimit: number; postsMultiRangeMinutes: number };
+  limits: { dashboardNameMax: number; dashboardMaxProviders: number; catchersMax: number; postsMaxLimit: number; postsMultiRangeMinutes: number; /** Історія зв’язків персон, днів; 0 — без обмеження */ personLinksDays: number };
 }
 export interface DashboardLists { presets: Dashboard[]; mine: Dashboard[]; community: Dashboard[] }
 export interface DashboardInput { name: string; providers: string[]; isPublic: boolean; forkedFrom?: string | null }
+
+/** Вибірка зв’язків персон: джерела, період, ключові слова на ребрах, персона (id), тема (id) */
+export interface PersonFilter { providers: string[]; since?: string; until?: string; q?: string; person?: string; topic?: string }
+const personQuery = ({ providers, ...rest }: PersonFilter, extra: Record<string, string | number | undefined>) => {
+  const qs = new URLSearchParams({ providers: providers.join(',') });
+  for (const [k, v] of Object.entries({ ...rest, ...extra })) if (v !== undefined && v !== '') qs.set(k, String(v));
+  return qs;
+};
 
 export const api = {
   providers: () => call<ApiProvider[]>('/api/providers'),
@@ -69,6 +77,16 @@ export const api = {
   /** Скільки дописів у поширенні кожного поста (від оригіналу до останнього); не більше 100 id за раз */
   spreadSizes: (ids: string[], min?: number) =>
     call<{ sizes: Record<string, number> }>(`/api/spread/sizes?ids=${encodeURIComponent(ids.join(','))}${min === undefined ? '' : `&min=${min}`}`),
+  /** Персони зі зв’язками за початком імені, найзгадуваніші першими */
+  persons: (f: PersonFilter, name: string) => call<PersonCount[]>(`/api/persons?${personQuery(f, { name })}`),
+  /** Граф зв’язків персон; з person — від неї. limit — найбільше вершин */
+  personGraph: (f: PersonFilter, limit: number) => call<PersonGraph & { truncated: boolean }>(`/api/persons/graph?${personQuery(f, { limit })}`),
+  /** Те саме з усіма темами кожного ребра; ключові слова не відсіюють, а позначають ребра (marked), що мають їх в описі */
+  personReasons: ({ q, ...f }: PersonFilter, limit: number) =>
+    call<PersonGraph & { truncated: boolean }>(`/api/persons/graph?${personQuery(f, { limit, topics: 'all', mark: q })}`),
+  /** Історія: дописи, що пов’язують персон; person + other — лише спільні дописи цих двох */
+  personLinks: (f: PersonFilter, limit: number, other?: string) =>
+    call<{ posts: LinkedPost[]; truncated: boolean }>(`/api/persons/links?${personQuery(f, { other, limit })}`),
   dashboards: () => call<DashboardLists>('/api/dashboards'),
   dashboard: (id: string) => call<Dashboard>(`/api/dashboards/${encodeURIComponent(id)}`),
   createDashboard: (d: DashboardInput) => call<Dashboard>('/api/dashboards', { method: 'POST', body: JSON.stringify(d) }),

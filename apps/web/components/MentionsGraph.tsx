@@ -36,7 +36,7 @@ export interface NodeStyle {
   background: string | null;
 }
 
-export function MentionsGraph({ kind, groups, pulsing, legend, resetKey, styles, selection, onOpen, onGraph, onInspect }: {
+export function MentionsGraph({ kind, groups, pulsing, legend, resetKey, styles, selection, onOpen, onGraph, onInspect, onPerson }: {
   kind: keyof typeof KINDS;
   /** Групи від найбільшої, «Загальне» — остання */
   groups: PostGroup[];
@@ -52,6 +52,8 @@ export function MentionsGraph({ kind, groups, pulsing, legend, resetKey, styles,
   onOpen: (id: string) => void;
   onGraph: (id: string) => void;
   onInspect?: (post: Post) => void;
+  /** Перейти на граф зв’язків цієї персони */
+  onPerson?: (person: { id: string; name: string }) => void;
 }) {
   const { byId } = useData();
   const stage = useRef<HTMLDivElement>(null);
@@ -131,7 +133,9 @@ export function MentionsGraph({ kind, groups, pulsing, legend, resetKey, styles,
       <div ref={details} className={tint ? 'tinted mgraph-details' : undefined} style={tintStyle}>
         {current && (
           <>
-            <h2 className="group">{current.name} <span className="muted small">дописів: {current.posts.length} · джерел: {columns.length}</span></h2>
+            <h2 className="group">{current.name} <span className="muted small">дописів: {current.posts.length} · джерел: {columns.length}</span>
+              {onPerson && current.id !== GENERAL_GROUP && <> <button className="link small" onClick={() => onPerson({ id: current.id, name: current.name })}>З ким і чим пов’язана ця персона →</button></>}
+            </h2>
             <div className="columns">
               {columns.map(([pid, list]) => (
                 <div className="col" key={pid}>

@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import pg from 'pg';
 import { providers } from '@news/core';
 import { migrate } from '../src/migrate';
-import { PgRepo } from '../src/repo';
+import { MemoryRepo, PgRepo } from '../src/repo';
 import { FeedService } from '../src/feed';
 import { Ingestor } from '../src/ingest';
 import { MemoryBus, PgBus } from '../src/bus';
@@ -85,6 +85,61 @@ describe.skipIf(!url)('PgRepo (PostgreSQL)', () => {
     expect(await repo.linksAmong(['q1', 'q2', 'q3'], { minScore: 0, sameProvider: true })).toHaveLength(3);
     await pool.query(`DELETE FROM posts WHERE id = 'q2'`);
     expect(await repo.linksAmong(['q1', 'q2', 'q3'], { minScore: 0, sameProvider: true })).toHaveLength(1);
+  });
+
+  it('зв’язки персон: збереження, вибірка, пошук, історія довша за пости, видалення', async () => {
+    const ago = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+    await new Ingestor(repo, new MemoryBus()).backfillPersons();
+    await repo.insertPosts([
+      mkPost('l1', 'pravda', 'Зеленський, Трамп і Путін: переговори про перемир’я', 30),
+      mkPost('l2', 'nv', 'Трамп і Путін: телефонна розмова', 120),
+      mkPost('l3', 'nv', 'Зеленський виступив', 100),
+    ]);
+    expect((await repo.postsWithoutPersons(ago(300), 10)).map(p => p.id)).toEqual(['l1', 'l3', 'l2']);
+    expect((await repo.postsWithoutPersons(ago(300), 1)).map(p => p.id)).toEqual(['l1']);
+    const ingestor = new Ingestor(repo, new MemoryBus());
+    expect(await ingestor.backfillPersons()).toBe(3);
+    expect(await ingestor.backfillPersons()).toBe(0);
+
+    const ids = async (q: object) => (await repo.linkedPosts({ limit: 10, ...q })).map(p => p.id);
+    expect(await ids({})).toEqual(['l1', 'l2']);
+    expect(await ids({ limit: 1 })).toEqual(['l1']);
+    expect(await ids({ q: 'ПЕРЕГОВОРІВ' })).toEqual(['l1']);
+    expect(await ids({ q: 'переговори розмова' })).toEqual([]);
+    expect(await ids({ q: "100%_'" })).toEqual([]);
+    const topic = (await repo.linkedPosts({ limit: 1 }))[0].topics.find(t => t.name === 'Переговори')!.id;
+    expect(await ids({ topic })).toEqual(['l1']);
+    expect(await ids({ topic: 'noun:немає' })).toEqual([]);
+    expect(await ids({ providerIds: ['nv'] })).toEqual(['l2']);
+    expect(await ids({ since: ago(60) })).toEqual(['l1']);
+    expect(await ids({ until: ago(60) })).toEqual(['l2']);
+    expect(await ids({ person: 'zelensky' })).toEqual(['l1']);
+    expect(await ids({ person: 'putin', other: 'trump' })).toEqual(['l1', 'l2']);
+    expect(await ids({ person: 'putin', other: 'zelensky' })).toEqual(['l1']);
+
+    // той самий допис, що й у пам’яті: пари, теми, оригінал
+    const memory = new MemoryRepo();
+    await memory.insertPosts((await repo.listPosts({ since: ago(300) })).filter(p => p.id.startsWith('l')));
+    await new Ingestor(memory, new MemoryBus()).backfillPersons();
+    expect(await repo.linkedPosts({ limit: 10 })).toEqual(await memory.linkedPosts({ limit: 10 }));
+    const byName = (a: { name: string }, b: { name: string }) => (a.name < b.name ? -1 : 1);
+    expect((await repo.linkedPersons({})).sort(byName)).toEqual((await memory.linkedPersons({})).sort(byName));
+    expect((await repo.linkedPersons({ q: 'переговори' })).every(p => p.posts === 1)).toBe(true);
+
+    // повторне збереження не дублює
+    await repo.savePersonLinks(await repo.linkedPosts({ limit: 10 }), []);
+    const history = async () => (await pool.query('SELECT person_a, person_b, topic, title, url FROM person_link_history ORDER BY published_at DESC, a_id, b_id')).rows;
+    expect(await history()).toHaveLength(4);
+    expect((await history())[3]).toMatchObject({ person_a: 'Володимир Путін', person_b: 'Дональд Трамп', title: 'Трамп і Путін: телефонна розмова', url: 'https://x/l2' });
+
+    // пости видалено — історія лишається, доки не мине її власний період
+    await pool.query(`DELETE FROM posts WHERE id IN ('l1', 'l2', 'l3')`);
+    expect(await ids({})).toEqual(['l1', 'l2']);
+    expect(await repo.deletePersonLinksBefore(ago(60))).toBe(1);
+    expect(await ids({})).toEqual(['l1']);
+    expect(await history()).toHaveLength(3);
+    expect(await repo.deletePersonLinksBefore(ago(0))).toBe(1);
+    expect((await pool.query('SELECT 1 FROM person_links')).rows).toEqual([]);
   });
 
   it('провайдери збережених дашбордів — без повторів', async () => {

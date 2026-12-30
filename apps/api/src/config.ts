@@ -102,6 +102,12 @@ export function loadConfig(env: Env = process.env) {
       maxNodes: num(env, 'GRAPH_MAX_NODES', 150, { min: 1, max: 1000 }),
     },
 
+    // зв’язки персон: скільки днів зберігати історію (0 — без обмеження) і скільки найновіших дописів зводити в один граф
+    persons: {
+      retentionDays: num(env, 'PERSON_LINKS_RETENTION_DAYS', 14, { min: 0 }),
+      maxPosts: num(env, 'PERSON_GRAPH_MAX_POSTS', 5000, { min: 1, max: 50_000 }),
+    },
+
     demo: bool(env, 'DEMO'),
     demoIntervalSeconds: num(env, 'DEMO_INTERVAL_SECONDS', 20, { min: 1 }),
   };
