@@ -17,10 +17,13 @@ const repo = new PgRepo(pool, config.dashboards.listLimit);
 await repo.syncProviders(config.providers);
 const bus = new PgBus(pool, config.databaseUrl);
 
-const ingestor = new Ingestor(repo, bus, { retentionHours: config.retentionHours, related: config.related });
+const ingestor = new Ingestor(repo, bus, { retentionHours: config.retentionHours, personLinksDays: config.persons.retentionDays, related: config.related });
 const t0 = Date.now();
 const warm = await ingestor.warmUp();
 console.info(`[worker] в індексі ${warm.indexed} постів, дораховано зв’язки для ${warm.linked}, ${((Date.now() - t0) / 1000).toFixed(1)} с`);
+const t1 = Date.now();
+const scanned = await ingestor.backfillPersons();
+if (scanned) console.info(`[worker] персон шукали в ${scanned} збережених постах, ${((Date.now() - t1) / 1000).toFixed(1)} с`);
 
 let stop = () => {};
 if (config.demo) {
