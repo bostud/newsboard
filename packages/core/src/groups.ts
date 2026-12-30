@@ -38,6 +38,15 @@ export function groupByMentions(posts: Post[], mentionsOf: (p: Post) => Mention[
   return out;
 }
 
+export interface MentionShare { id: string; posts: number; share: number }
+
+/** Скільки з цих дописів згадують кожного чи кожне: найчастіші першими. */
+export function mentionShares(posts: Post[], mentionsOf: (p: Post) => Mention[]): MentionShare[] {
+  const n = new Map<string, number>();
+  for (const p of posts) for (const id of new Set(mentionsOf(p).map(m => m.id))) n.set(id, (n.get(id) ?? 0) + 1);
+  return [...n].map(([id, count]) => ({ id, posts: count, share: count / posts.length })).sort((a, b) => b.posts - a.posts || a.id.localeCompare(b.id));
+}
+
 export interface HourRow {
   /** Початок години за місцевим часом, мс */
   start: number;

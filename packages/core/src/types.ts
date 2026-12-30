@@ -81,3 +81,25 @@ export interface Dashboard {
   createdAt: string;
   mine?: boolean;
 }
+
+/** Як ловець шукає: патерн із «*» і «|», послідовність слів або згадування чогось понад поріг */
+export type CatcherKind = 'pattern' | 'phrase' | 'context';
+
+export interface CatcherInput {
+  name: string;
+  kind: CatcherKind;
+  query: string;
+  /** Ловець спрацьовує, коли згадувань за вибраний період більше за це число; для патерна і послідовності слів — 0 */
+  minCount: number;
+  /** Колір вершини і її пульсування на графі, #rrggbb */
+  color: string;
+  /** Фон графа і списку дописів, коли ловця вибрано, #rrggbb; null — звичайний */
+  background: string | null;
+}
+
+/** Персональний ловець дашборда: його бачить лише той, хто створив */
+export interface Catcher extends CatcherInput {
+  id: string;
+  dashboardId: string;
+  createdAt: string;
+}
