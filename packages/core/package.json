@@ -17,7 +17,9 @@
     "./text": "./src/text.ts",
     "./origin": "./src/origin.ts",
     "./spread": "./src/spread.ts",
-    "./tree": "./src/tree.ts"
+    "./tree": "./src/tree.ts",
+    "./force": "./src/force.ts",
+    "./link-search": "./src/link-search.ts"
   },
   "scripts": {
     "test": "vitest run",

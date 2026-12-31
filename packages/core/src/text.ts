@@ -20,6 +20,12 @@ export function tokens(s: string): string[] {
     .map(stem);
 }
 
+/** Текст як « слово слово … » у нижньому регістрі: пробіл у шаблоні — межа слова, апостроф завжди ' */
+export function plainText(s: string): string {
+  const words = s.normalize('NFC').toLowerCase().replace(/[’ʼ`]/g, "'").match(/[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu) ?? [];
+  return ` ${words.join(' ')} `;
+}
+
 /** Слова тексту, що потрапляють у схожість: основа → як слово вперше написано в тексті і скільки разів трапилось. */
 function termForms(s: string): Map<string, { word: string; count: number }> {
   const out = new Map<string, { word: string; count: number }>();

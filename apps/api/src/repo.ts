@@ -2,7 +2,10 @@
 // Пости і зв’язки пише воркер, API лише читає (крім дашбордів).
 import { createHash, randomUUID } from 'node:crypto';
 import type pg from 'pg';
-import type { Catcher, CatcherInput, Dashboard, DashboardRating, Post, Provider, ProviderRating, ScoredLink } from '@news/core';
+import {
+  linkSearchTerms, linkSearchText, mainTopic, matchesLinkSearch,
+  type Catcher, type CatcherInput, type Dashboard, type DashboardRating, type LinkedPost, type PersonCount, type Post, type Provider, type ProviderRating, type ScoredLink,
+} from '@news/core';
 
 export interface ListQuery {
   providerIds?: string[] | null; limit?: number; before?: string | null;
@@ -35,6 +38,14 @@ export interface NeighbourQuery extends LinkQuery, Period { providerIds?: string
 export interface AffinityQuery { providerIds: string[] | null; since: string; until: string; minScore: number }
 /** Пара джерел (a < b): скільки зв’язків, скільки дописів кожного пов’язано, хто раніше, середнє відставання */
 export interface PairRow { a: string; b: string; links: number; aLinked: number; bLinked: number; score: number; aFirst: number; lagMinutes: number }
+/** Дописи, що пов’язують персон. person — лише з цією персоною, разом з other — лише ті, де згадано обох */
+export interface LinkedPostQuery extends Period {
+  providerIds?: string[] | null; person?: string | null; other?: string | null;
+  /** Ключові слова: темам, заголовку чи опису мають відповідати всі, у будь-якій формі */
+  q?: string | null;
+  /** id теми: лише дописи з нею */
+  topic?: string | null;
+}
 /** Споріднений пост для одного з запитаних постів (center) */
 export interface Neighbour { center: string; post: Post; score: number }
 
@@ -59,6 +70,17 @@ export interface Repo {
   linksAmong(ids: string[], q: LinkQuery): Promise<ScoredLink[]>;
   /** Кількість дописів кожного джерела за період і зведення зв’язків між парами джерел. */
   providerAffinity(q: AffinityQuery): Promise<{ posts: Record<string, number>; pairs: PairRow[] }>;
+
+  /** Зберігає пари персон разом із дописами (повтори ігноруються) і позначає пости doneIds як розібрані — однією транзакцією. */
+  savePersonLinks(found: LinkedPost[], doneIds: string[]): Promise<void>;
+  /** До limit постів від iso, у яких персон ще не шукали. */
+  postsWithoutPersons(iso: string, limit: number): Promise<Post[]>;
+  /** Видаляє історію зв’язків персон, старішу за iso; повертає, скількох дописів. */
+  deletePersonLinksBefore(iso: string): Promise<number>;
+  /** Дописи, що пов’язують персон, найновіші першими. */
+  linkedPosts(q: LinkedPostQuery & { limit: number }): Promise<LinkedPost[]>;
+  /** Усі персони вибірки: кожен запис імені окремо, зі скількох він дописів. */
+  linkedPersons(q: LinkedPostQuery): Promise<PersonCount[]>;
 
   providerStatus(): Promise<Record<string, ProviderStatus>>;
   saveProviderStatus(id: string, s: ProviderStatus): Promise<void>;
@@ -118,6 +140,20 @@ const DASHBOARDS = `SELECT d.*, r.stars_sum, r.votes, r.copies, m.stars AS my_st
   CROSS JOIN LATERAL (SELECT coalesce(sum(stars), 0)::int AS stars_sum, count(*)::int AS votes, (count(*) FILTER (WHERE copied))::int AS copies
                       FROM dashboard_ratings WHERE dashboard_id = d.id) r
   LEFT JOIN dashboard_ratings m ON m.dashboard_id = d.id AND m.owner_hash = $1::text`;
+
+const toLinkedPost = (r: any): LinkedPost => ({
+  id: r.id, providerId: r.provider_id, title: r.title, summary: r.summary, url: r.url, lang: r.lang,
+  publishedAt: new Date(r.published_at).toISOString(), topics: r.topics, pairs: r.pairs,
+});
+/** Умови LinkedPostQuery для person_posts p: параметри $1–$7 (linkedPostParams) */
+const LINKED_POSTS = `($1::text[] IS NULL OR p.provider_id = ANY($1))
+  AND ($2::timestamptz IS NULL OR p.published_at >= $2) AND ($3::timestamptz IS NULL OR p.published_at <= $3)
+  AND ($4::text IS NULL OR EXISTS (SELECT 1 FROM person_links l WHERE l.post_id = p.id AND $4 IN (l.a_id, l.b_id) AND ($5::text IS NULL OR $5 IN (l.a_id, l.b_id))))
+  AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements($6::jsonb) word
+                  WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(word) form WHERE strpos(p.search, form) > 0))
+  AND ($7::text IS NULL OR p.topics @> jsonb_build_array(jsonb_build_object('id', $7::text)))`;
+const linkedPostParams = ({ providerIds = null, since = null, until = null, person = null, other = null, q = null, topic = null }: LinkedPostQuery) =>
+  [providerIds, since, until, person, other, JSON.stringify(linkSearchTerms(q ?? '')), topic];
 
 const toCatcher = (r: any): Catcher => ({
   id: r.id, dashboardId: r.dashboard_id, name: r.name, kind: r.kind, query: r.query, minCount: r.min_count,
@@ -266,6 +302,69 @@ export class PgRepo implements Repo {
     };
   }
 
+  async savePersonLinks(found: LinkedPost[], doneIds: string[]) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      if (found.length) {
+        await client.query(
+          `INSERT INTO person_posts (id, provider_id, title, summary, url, lang, published_at, topic, topics, search)
+           SELECT * FROM jsonb_to_recordset($1::jsonb) AS x(id text, provider_id text, title text, summary text, url text, lang text,
+             published_at timestamptz, topic text, topics jsonb, search text)
+           ON CONFLICT (id) DO NOTHING`,
+          [JSON.stringify(found.map(p => ({
+            id: p.id, provider_id: p.providerId, title: p.title, summary: p.summary, url: p.url, lang: p.lang, published_at: p.publishedAt,
+            topic: mainTopic(p.topics), topics: p.topics, search: linkSearchText(p),
+          })))]);
+        await client.query(
+          `INSERT INTO person_links (post_id, a_id, a_name, a_kind, b_id, b_name, b_kind)
+           SELECT * FROM jsonb_to_recordset($1::jsonb) AS x(post_id text, a_id text, a_name text, a_kind text, b_id text, b_name text, b_kind text)
+           ON CONFLICT (post_id, a_id, b_id) DO NOTHING`,
+          [JSON.stringify(found.flatMap(p => p.pairs.map(({ a, b }) => ({
+            post_id: p.id, a_id: a.id, a_name: a.name, a_kind: a.kind, b_id: b.id, b_name: b.name, b_kind: b.kind,
+          }))))]);
+      }
+      if (doneIds.length) await client.query('UPDATE posts SET persons_at = now() WHERE id = ANY($1) AND persons_at IS NULL', [doneIds]);
+      await client.query('COMMIT');
+    } catch (e) {
+      await client.query('ROLLBACK');
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+
+  async postsWithoutPersons(iso: string, limit: number) {
+    const { rows } = await this.pool.query(
+      `SELECT ${POST_COLS} FROM posts WHERE persons_at IS NULL AND published_at >= $1 ORDER BY published_at DESC LIMIT $2`, [iso, limit]);
+    return rows.map(toPost);
+  }
+
+  async deletePersonLinksBefore(iso: string) {
+    const r = await this.pool.query('DELETE FROM person_posts WHERE published_at < $1', [iso]);
+    return r.rowCount ?? 0;
+  }
+
+  async linkedPosts({ limit, ...q }: LinkedPostQuery & { limit: number }) {
+    const { rows } = await this.pool.query(
+      `SELECT p.id, p.provider_id, p.title, p.summary, p.url, p.lang, p.published_at, p.topics,
+              (SELECT json_agg(json_build_object('a', json_build_object('id', l.a_id, 'name', l.a_name, 'kind', l.a_kind),
+                                                 'b', json_build_object('id', l.b_id, 'name', l.b_name, 'kind', l.b_kind)) ORDER BY l.a_id COLLATE "C", l.b_id COLLATE "C")
+               FROM person_links l WHERE l.post_id = p.id) AS pairs
+       FROM person_posts p WHERE ${LINKED_POSTS} ORDER BY p.published_at DESC, p.id LIMIT $8`,
+      [...linkedPostParams(q), limit]);
+    return rows.map(toLinkedPost);
+  }
+
+  async linkedPersons(q: LinkedPostQuery) {
+    const { rows } = await this.pool.query(
+      `SELECT x.id, x.name, x.kind, count(DISTINCT p.id)::int AS posts
+       FROM person_posts p JOIN person_links l ON l.post_id = p.id
+       CROSS JOIN LATERAL (VALUES (l.a_id, l.a_name, l.a_kind), (l.b_id, l.b_name, l.b_kind)) AS x(id, name, kind)
+       WHERE ${LINKED_POSTS} GROUP BY x.id, x.name, x.kind ORDER BY x.id, x.name`, linkedPostParams(q));
+    return rows.map((r): PersonCount => ({ id: r.id, name: r.name, kind: r.kind, posts: r.posts }));
+  }
+
   async providerStatus() {
     const { rows } = await this.pool.query(
       `SELECT id, status_ok, status_last_run, status_error, status_ingested, status_next_run, status_failures
@@ -399,6 +498,9 @@ export class MemoryRepo implements Repo {
   ratings = new Map<string, Map<string, Vote>>();
   links = new Map<string, ScoredLink>();
   linked = new Set<string>();
+  personPosts = new Map<string, LinkedPost>();
+  /** id постів, у яких персон уже шукали */
+  personsDone = new Set<string>();
   status: Record<string, ProviderStatus> = {};
 
   async syncProviders() {}
@@ -428,7 +530,7 @@ export class MemoryRepo implements Repo {
 
   async deleteOlderThan(iso: string) {
     const old = new Set([...this.posts.values()].filter(p => p.publishedAt < iso).map(p => p.id));
-    old.forEach(id => { this.posts.delete(id); this.linked.delete(id); });
+    old.forEach(id => { this.posts.delete(id); this.linked.delete(id); this.personsDone.delete(id); });
     for (const [k, l] of this.links) if (old.has(l.source) || old.has(l.target)) this.links.delete(k);
     return [...old];
   }
@@ -493,6 +595,41 @@ export class MemoryRepo implements Repo {
       return { ...row, aLinked: aIds.size, bLinked: bIds.size, score: scoreSum / row.links, lagMinutes: lagSum / row.links };
     });
     return { posts, pairs };
+  }
+
+  async savePersonLinks(found: LinkedPost[], doneIds: string[]) {
+    for (const p of found) if (!this.personPosts.has(p.id)) this.personPosts.set(p.id, p);
+    doneIds.forEach(id => this.posts.has(id) && this.personsDone.add(id));
+  }
+
+  async postsWithoutPersons(iso: string, limit: number) {
+    return (await this.postsSince(iso)).filter(p => !this.personsDone.has(p.id)).reverse().slice(0, limit);
+  }
+
+  async deletePersonLinksBefore(iso: string) {
+    const old = [...this.personPosts.values()].filter(p => p.publishedAt < iso);
+    old.forEach(p => this.personPosts.delete(p.id));
+    return old.length;
+  }
+
+  private selectLinked({ providerIds = null, since = null, until = null, person = null, other = null, q = null, topic = null }: LinkedPostQuery) {
+    const terms = linkSearchTerms(q ?? '');
+    return [...this.personPosts.values()]
+      .filter(p => (!providerIds || providerIds.includes(p.providerId)) && (!since || p.publishedAt >= since) && (!until || p.publishedAt <= until)
+        && (!person || p.pairs.some(({ a, b }) => [a.id, b.id].includes(person) && (!other || [a.id, b.id].includes(other))))
+        && (!topic || p.topics.some(t => t.id === topic)) && matchesLinkSearch(linkSearchText(p), terms))
+      .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt) || a.id.localeCompare(b.id));
+  }
+
+  async linkedPosts({ limit, ...q }: LinkedPostQuery & { limit: number }) { return this.selectLinked(q).slice(0, limit); }
+
+  async linkedPersons(q: LinkedPostQuery) {
+    const out = new Map<string, PersonCount>();
+    for (const p of this.selectLinked(q)) {
+      const people = new Map(p.pairs.flatMap(({ a, b }) => [a, b]).map(x => [`${x.id}|${x.name}`, x]));
+      for (const [key, x] of people) out.set(key, { ...x, posts: (out.get(key)?.posts ?? 0) + 1 });
+    }
+    return [...out.values()];
   }
 
   async providerStatus() { return { ...this.status }; }

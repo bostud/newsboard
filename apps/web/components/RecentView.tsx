@@ -27,7 +27,7 @@ const hoursLabel = (h: number) => `${h} ${HOUR_WORD[plural.select(h)] ?? 'год
 
 const MENTIONS_TITLE: Record<RecentKind, string> = { map: 'Локації', persons: 'Персони', events: 'Події', topics: 'Теми' };
 
-export function RecentView({ kind, dashboardId, providers, livePosts, arrivals, onOpen, onSpread, onGraph }: {
+export function RecentView({ kind, dashboardId, providers, livePosts, arrivals, onOpen, onSpread, onGraph, onPerson }: {
   kind: RecentKind;
   dashboardId: string;
   providers: string[];
@@ -38,6 +38,7 @@ export function RecentView({ kind, dashboardId, providers, livePosts, arrivals, 
   onOpen: (id: string) => void;
   onSpread: (postId: string) => void;
   onGraph: (postId: string) => void;
+  onPerson: (person: { id: string; name: string }) => void;
 }) {
   const { meta } = useData();
   const [hours, setHours] = usePref<number>('recent.hours', 48, HOURS);
@@ -91,7 +92,7 @@ export function RecentView({ kind, dashboardId, providers, livePosts, arrivals, 
         ? <MapView posts={posts} pulsing={pulsing} legend={legend} onSpread={onSpread} onGraph={onGraph} />
         : kind === 'topics'
         ? <MonitorView monitor={monitor} posts={posts} period={hoursLabel(hours)} groups={groups} pulsing={pulsing} legend={legend} resetKey={hours} onOpen={onOpen} onGraph={onGraph} />
-        : <MentionsGraph key={kind} kind={kind} groups={groups} pulsing={pulsing} legend={legend} resetKey={hours} onOpen={onOpen} onGraph={onGraph} />}
+        : <MentionsGraph key={kind} kind={kind} groups={groups} pulsing={pulsing} legend={legend} resetKey={hours} onOpen={onOpen} onGraph={onGraph} onPerson={kind === 'persons' ? onPerson : undefined} />}
     </>
   );
 }
